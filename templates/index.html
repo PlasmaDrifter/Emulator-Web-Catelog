@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <title id="pageTitle">{{ settings.title }}</title>
 <link rel="icon" id="faviconLink" href="{{ settings.icon or '/static/favicon.png' }}">
-<link rel="stylesheet" href="/static/css/style.css?v=7.25">
+<link rel="stylesheet" href="/static/css/style.css?v={{ style_version }}">
 <style id="themeStyle">
   :root {
     --bg-body: {{ settings.theme.bg_body }};
@@ -232,7 +232,7 @@
   }
 </style>
 </head>
-<body class="{% if not settings.visibility.show_search %}hide-search {% endif %}{% if not settings.visibility.show_counts %}hide-counts {% endif %}{% if not settings.visibility.show_all_tab %}hide-all-tab {% endif %}{% if not settings.visibility.show_favorites_tab %}hide-favorites-tab {% endif %}{% if not settings.visibility.show_hidden_tab %}hide-hidden-tab {% endif %}{% if settings.visibility.show_card_hide_buttons %}show-hide-controls {% endif %}{% if settings.visibility.show_tab_icons %}show-tab-icons {% endif %}{% if settings.visibility.show_favorite_stars == false %}hide-favorite-stars {% endif %}{% if settings.visibility.show_github_link == false %}hide-github-link {% endif %}{% if not settings.visibility.show_update_notification %}hide-update-badge {% endif %}{% if settings.visibility.show_card_play_stats == false %}hide-card-play-stats {% endif %}{% if settings.visibility.show_stats_button == false %}hide-stats-button {% endif %}{% if settings.visibility.show_sort_control == false %}hide-sort-control {% endif %}">
+<body class="{% if not settings.visibility.show_search %}hide-search {% endif %}{% if not settings.visibility.show_counts %}hide-counts {% endif %}{% if settings.visibility.show_all_tab == false %}hide-all-tab {% endif %}{% if settings.visibility.show_favorites_tab == false %}hide-favorites-tab {% endif %}{% if not settings.visibility.show_hidden_tab %}hide-hidden-tab {% endif %}{% if settings.visibility.show_card_hide_buttons %}show-hide-controls {% endif %}{% if settings.visibility.show_tab_icons %}show-tab-icons {% endif %}{% if settings.visibility.show_favorite_stars == false %}hide-favorite-stars {% endif %}{% if settings.visibility.show_github_link == false %}hide-github-link {% endif %}{% if not settings.visibility.show_update_notification %}hide-update-badge {% endif %}{% if settings.visibility.show_card_play_stats == false %}hide-card-play-stats {% endif %}{% if settings.visibility.show_stats_button == false %}hide-stats-button {% endif %}{% if settings.visibility.show_sort_control == false %}hide-sort-control {% endif %}">
 <header>
   <div class="header-brand">
     <img id="headerIcon" src="{{ settings.icon or '/static/favicon.png' }}" class="header-icon" alt="">
@@ -263,7 +263,7 @@
 <nav class="tabs" id="tabsNav">
   <div class="tab-sliding-pill" id="tabSlidingPill" style="position: absolute; pointer-events: none;" aria-hidden="true"></div>
   <button class="tab active" data-target="all" data-sys-name="All">
-    <span class="tab-icon"><img src="/static/icons/retro-gamepad.svg" alt=""></span>
+    <span class="tab-icon"><img src="/static/icons/retro/retro-gamepad.svg" alt=""></span>
     <span class="tab-label">All</span>
     <span class="count"></span>
   </button>
@@ -301,20 +301,20 @@
       {% set play_time = gstats.get('play_time_seconds', 0) %}
       {% set last_played = gstats.get('last_played', 0) %}
       <div class="card" data-system="{{ sys_id }}" data-path="{{ game.path }}" data-filename="{{ game.filename }}" data-favorite="{{ 'true' if game.favorite else 'false' }}" data-has-cover="{{ 'true' if game.cover else 'false' }}" data-hidden="{{ 'true' if game.hidden else 'false' }}" data-title="{{ game.title }}" data-play-count="{{ play_count }}" data-play-time="{{ play_time }}" data-last-played="{{ last_played }}">
-        <button class="star {{ 'active' if game.favorite else '' }}" title="Toggle favorite">&#9733;</button>
-        <button class="hide-toggle {{ 'active' if game.hidden else '' }}" title="{{ 'Unhide game' if game.hidden else 'Hide game' }}">{{ 'UNHIDE' if game.hidden else 'HIDE' }}</button>
+        <button type="button" class="star {{ 'active' if game.favorite else '' }}" title="Toggle favorite" aria-label="Toggle favorite" aria-pressed="{{ 'true' if game.favorite else 'false' }}">&#9733;</button>
+        <button type="button" class="hide-toggle {{ 'active' if game.hidden else '' }}" title="{{ 'Unhide game' if game.hidden else 'Hide game' }}" aria-label="{{ 'Unhide game' if game.hidden else 'Hide game' }}" aria-pressed="{{ 'true' if game.hidden else 'false' }}">{{ 'UNHIDE' if game.hidden else 'HIDE' }}</button>
         <div class="cover">
           {% if game.cover %}
             <img src="{{ game.cover }}" alt="{{ game.title }}" loading="lazy">
           {% else %}
             <div class="placeholder">
               <span class="placeholder-title">{{ game.title }}</span>
-              <input type="text" class="fix-input" value="{{ game.title }}">
-              <button class="fix-btn">Find cover</button>
+              <input type="text" class="fix-input" value="{{ game.title }}" aria-label="Cover search title">
+              <button type="button" class="fix-btn">Find cover</button>
             </div>
           {% endif %}
         </div>
-        <div class="card-play-stats" aria-hidden="true" style="opacity: 0; visibility: hidden; pointer-events: none;">
+        <div class="card-play-stats" style="opacity: 0; visibility: hidden; pointer-events: none;">
           {% if play_count > 0 %}
             <span class="card-stat-pill">{{ play_time|format_duration }} &bull; {{ play_count }} play{{ 's' if play_count != 1 else '' }}</span>
           {% else %}
@@ -366,7 +366,7 @@
         <div class="settings-field">
           <label for="catalogTitleInput" style="font-weight: 600; color: var(--text-primary);">Customize Catalog Title</label>
           <span style="font-size: 0.8rem; color: var(--text-muted); margin-top: -2px; margin-bottom: 2px;">Type a custom title for your game library and application window.</span>
-          <input type="text" id="catalogTitleInput" class="settings-input" value="{{ settings.title }}" placeholder="ROMcat">
+          <input type="text" id="catalogTitleInput" class="settings-input" value="{{ settings.title }}" placeholder="ROMcat" maxlength="80">
         </div>
       </section>
 
@@ -407,7 +407,7 @@
 
         <div class="save-theme-box">
           <div class="save-theme-row">
-            <input type="text" id="customThemeNameInput" class="theme-name-input" placeholder="Name your theme (e.g. Synthwave Pink)" maxlength="32">
+            <input type="text" id="customThemeNameInput" class="theme-name-input" placeholder="Name your theme (e.g. Synthwave Pink)" maxlength="40">
             <button type="button" class="btn btn-primary btn-save-theme" id="saveThemePresetBtn">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path><polyline points="17 21 17 13 7 13 7 21"></polyline><polyline points="7 3 7 8 15 8"></polyline></svg>
               Save Theme
@@ -606,8 +606,8 @@
                 All icons in ROMcat are organized into dedicated console folders inside <code>static/icons/</code>. Each folder represents a console (e.g. <code>nes/</code>, <code>snes/</code>, <code>ps3/</code>, <code>switch/</code>, <code>custom/</code>).
               </p>
               <ul style="margin: 6px 0 0 18px; padding: 0; font-size: 0.8rem; line-height: 1.45;">
-                <li><strong>Automatic Category Tabs:</strong> Creating a new folder inside <code>static/icons/</code> automatically creates a matching tab in the icon picker!</li>
-                <li><strong>Multiple Icons per Console:</strong> You can place multiple icons inside any console folder (for example: official logos, controllers, console artwork). Clicking that console's tab displays all icons in that folder.</li>
+                <li><strong>Automatic Category Grouping:</strong> Icons placed inside any console folder under <code>static/icons/</code> are automatically grouped under their manufacturer tab (Nintendo, PlayStation, Xbox, Sega, Retro, or Custom).</li>
+                <li><strong>Multiple Icons per Console:</strong> You can place multiple icons inside any console folder (for example: official logos, controllers, console artwork). Selecting its manufacturer tab or <em>All</em> displays them all.</li>
                 <li><strong>Supported Formats:</strong> <code>.png</code>, <code>.svg</code>, <code>.webp</code>, <code>.ico</code>, <code>.jpg</code>, <code>.jpeg</code>.</li>
               </ul>
             </div>
@@ -616,10 +616,9 @@
             <div class="help-callout" style="border-left-color: #10b981;">
               <strong>Category-Aware Uploads:</strong>
               <ul style="margin: 4px 0 0 18px; padding: 0; font-size: 0.8rem; line-height: 1.45;">
-                <li><strong>Selected Category:</strong> When you select a console tab (e.g. <code>PS3</code>) and upload an icon, it is automatically saved directly into that console's folder (<code>static/icons/ps3/</code>).</li>
-                <li><strong>General / All:</strong> If <em>All</em> is selected, uploaded images are placed in <code>static/icons/custom/</code>.</li>
-                <li><strong>Tab Row Upload:</strong> Clicking <em>Upload</em> on an individual tab row under "Customize Console Tab Icons" automatically saves the icon into that console's folder.</li>
-                <li><strong>File Manager Access:</strong> Click <strong>📁 Open Icons Folder</strong> to open <code>static/icons/</code> directly in your system file manager (Nautilus, Nemo, Dolphin) and drag &amp; drop files or create folders freely.</li>
+                <li><strong>Selected Category:</strong> When you select a category tab and upload an icon, it is saved directly into the matching subfolder under <code>static/icons/</code> (or <code>static/icons/custom/</code> if <em>All</em> is selected).</li>
+                <li><strong>Tab Picker Upload:</strong> Opening a tab row under "Customize Console Tab Icons" and clicking <em>Upload</em> saves the icon into the selected folder (or that console's folder when <em>All</em> is selected).</li>
+                <li><strong>File Manager Access:</strong> Click <strong>Open Icons Folder</strong> to open <code>static/icons/</code> directly in your system file manager and drag &amp; drop files or create folders freely.</li>
                 <li><strong>New Folders:</strong> Click <strong>+ New Folder</strong> to create a new console directory right from the browser.</li>
               </ul>
             </div>
@@ -628,7 +627,7 @@
             <div class="help-callout">
               <strong>Organized by Manufacturer:</strong>
               <p style="margin: 4px 0 0 0; font-size: 0.8rem; line-height: 1.45;">
-                Tabs are ordered by manufacturer family: <strong>Nintendo &rarr; PlayStation &rarr; Xbox &rarr; Sega &rarr; Atari &rarr; Commodore &rarr; Retro &rarr; Custom</strong>.
+                Picker tabs are organized by manufacturer family: <strong>All &rarr; Nintendo &rarr; PlayStation &rarr; Xbox &rarr; Sega &rarr; Retro &rarr; Custom</strong> (Atari, Commodore, Neo Geo, and Arcade are grouped under <strong>Retro</strong>).
               </p>
             </div>
 
@@ -692,7 +691,7 @@
               <input type="text" id="customIconUrl" class="settings-input" placeholder="Custom Icon URL / path" value="{{ settings.icon or '/static/favicon.png' }}">
               <label class="btn-file-upload" title="Upload image directly into the selected category folder">
                 <span id="headerUploadLabel">Upload</span>
-                <input type="file" id="iconFileInput" accept=".png,.svg,.ico,.jpg,.jpeg,.webp" style="display:none">
+                <input type="file" id="iconFileInput" accept=".png,.svg,.ico,.jpg,.jpeg,.webp" class="visually-hidden">
               </label>
             </div>
             <span style="font-size: 0.74rem; color: var(--text-muted); margin-top: 4px; display: block;">
@@ -773,15 +772,15 @@
             <div class="code-examples-grid">
               <div class="example-row">
                 <span class="ex-sys">NES:</span>
-                <div>ROM: <code>Super Mario Bros (USA).nes</code><br>&rarr; Cover: <code>nes_Super_Mario_Bros__USA_.jpg</code></div>
+                <div>ROM: <code>Super Mario Bros (USA).nes</code><br>&rarr; Cover: <code>nes_Super_Mario_Bros__USA.jpg</code></div>
               </div>
               <div class="example-row">
                 <span class="ex-sys">SNES:</span>
-                <div>ROM: <code>Chrono Trigger [!].sfc</code><br>&rarr; Cover: <code>snes_Chrono_Trigger____.jpg</code></div>
+                <div>ROM: <code>Chrono Trigger [!].sfc</code><br>&rarr; Cover: <code>snes_Chrono_Trigger.jpg</code></div>
               </div>
               <div class="example-row">
                 <span class="ex-sys">Nintendo 64:</span>
-                <div>ROM: <code>The Legend of Zelda - Ocarina of Time (USA).z64</code><br>&rarr; Cover: <code>n64_The_Legend_of_Zelda_-_Ocarina_of_Time__USA_.jpg</code></div>
+                <div>ROM: <code>The Legend of Zelda - Ocarina of Time (USA).z64</code><br>&rarr; Cover: <code>n64_The_Legend_of_Zelda_-_Ocarina_of_Time__USA.jpg</code></div>
               </div>
               <div class="example-row">
                 <span class="ex-sys">GameCube:</span>
@@ -871,7 +870,7 @@
           <label class="toggle-row update-check-row">
             <div class="toggle-info">
               <span class="toggle-title">Check for New Updates</span>
-              <span class="toggle-desc">Checks weekly for updates</span>
+              <span class="toggle-desc">Checks hourly for updates</span>
             </div>
             <div class="switch">
               <input type="checkbox" id="toggleCheckUpdates" {% if settings.visibility.show_update_notification %}checked{% endif %}>
@@ -1187,7 +1186,7 @@
         <div style="display: flex; gap: 6px; align-items: center;">
           <label class="icon-action-btn" title="Upload an icon directly to the selected console folder" style="cursor: pointer; margin: 0;">
             <span id="tabPickerUploadLabel">⬆ Upload</span>
-            <input type="file" id="tabPickerUploadInput" accept=".png,.svg,.ico,.jpg,.jpeg,.webp" style="display:none;">
+            <input type="file" id="tabPickerUploadInput" accept=".png,.svg,.ico,.jpg,.jpeg,.webp" class="visually-hidden">
           </label>
           <button type="button" id="btnTabAddFolder" class="icon-action-btn" title="Create a new console folder in static/icons/">+ New Folder</button>
           <button type="button" id="btnTabOpenFolder" class="icon-action-btn" title="Open static/icons folder in system file manager">📁 Open Icons Folder</button>
@@ -1272,7 +1271,7 @@
   </div>
 </dialog>
 
-<div id="updateProgressModal" class="update-modal-backdrop" style="display: none;">
+<dialog id="updateProgressModal" class="update-modal-dialog" aria-labelledby="updateProgressTitle" aria-describedby="updateProgressDesc">
   <div class="update-modal-content">
     <div class="update-progress-body">
       <svg class="update-refresh-loop spin-loop" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
@@ -1285,18 +1284,39 @@
       <p id="updateProgressDesc">Applying latest release and restarting server. Please wait...</p>
     </div>
   </div>
-</div>
+</dialog>
 
 <script nonce="{{ g.csp_nonce }}">
 // Delegated click handling on game cards and their controls
-let cardLaunchInFlight = false;
+const cardLaunchCooldowns = new Set();
+let statusClearTimer = null;
+function safeAssetUrl(rawUrl) {
+  if (typeof rawUrl !== 'string') return '';
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return '';
+  const normalized = trimmed.replace(/[\s\x00-\x1f]+/g, '').toLowerCase();
+  if (normalized.startsWith('/static/')) {
+    if (trimmed.split('/').includes('..')) return '';
+    return encodeURI(trimmed);
+  }
+  try {
+    const parsed = new URL(trimmed, window.location.origin);
+    if (parsed.protocol === 'https:') {
+      return parsed.href;
+    }
+  } catch (e) {}
+  return '';
+}
+
 document.addEventListener('click', async (e) => {
   // 1. Star click
   const star = e.target.closest('.star');
   if (star) {
     e.stopPropagation();
     const card = star.closest('.card');
-    if (!card) return;
+    if (!card || star.dataset.busy === 'true') return;
+    star.dataset.busy = 'true';
+    star.disabled = true;
     const system = card.dataset.system;
     const filename = card.dataset.filename;
     try {
@@ -1305,14 +1325,20 @@ document.addEventListener('click', async (e) => {
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({system, filename})
       });
+      if (!res.ok) return;
       const data = await res.json();
       if (data.ok) {
         card.dataset.favorite = data.favorite ? 'true' : 'false';
         star.classList.toggle('active', data.favorite);
+        star.setAttribute('aria-pressed', data.favorite ? 'true' : 'false');
+        if (typeof applyCardSorting === 'function') applyCardSorting();
         if (typeof applyFilters === 'function') applyFilters();
       }
     } catch (err) {
       console.error(err);
+    } finally {
+      delete star.dataset.busy;
+      star.disabled = false;
     }
     return;
   }
@@ -1322,7 +1348,9 @@ document.addEventListener('click', async (e) => {
   if (hideBtn) {
     e.stopPropagation();
     const card = hideBtn.closest('.card');
-    if (!card) return;
+    if (!card || hideBtn.dataset.busy === 'true') return;
+    hideBtn.dataset.busy = 'true';
+    hideBtn.disabled = true;
     const system = card.dataset.system;
     const filename = card.dataset.filename;
     try {
@@ -1331,16 +1359,23 @@ document.addEventListener('click', async (e) => {
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({system, filename})
       });
+      if (!res.ok) return;
       const data = await res.json();
       if (data.ok) {
         card.dataset.hidden = data.hidden ? 'true' : 'false';
         hideBtn.classList.toggle('active', data.hidden);
         hideBtn.textContent = data.hidden ? 'UNHIDE' : 'HIDE';
-        hideBtn.title = data.hidden ? 'Unhide game' : 'Hide game';
+        const label = data.hidden ? 'Unhide game' : 'Hide game';
+        hideBtn.title = label;
+        hideBtn.setAttribute('aria-label', label);
+        hideBtn.setAttribute('aria-pressed', data.hidden ? 'true' : 'false');
         applyFilters();
       }
     } catch (err) {
       console.error(err);
+    } finally {
+      delete hideBtn.dataset.busy;
+      hideBtn.disabled = false;
     }
     return;
   }
@@ -1362,32 +1397,47 @@ document.addEventListener('click', async (e) => {
   // 5. Card launch click
   const card = e.target.closest('.card');
   if (card) {
-    if (cardLaunchInFlight || card.classList.contains('launching')) return;
-    cardLaunchInFlight = true;
     const system = card.dataset.system;
     const path = card.dataset.path;
-    card.classList.add('launching');
+    const filename = card.dataset.filename;
+    const launchKey = `${system}:${path}`;
     const statusEl = document.getElementById('status');
+    if (card.classList.contains('playing-now')) {
+      if (statusEl) {
+        statusEl.textContent = 'Game is already running.';
+        clearTimeout(statusClearTimer);
+        statusClearTimer = setTimeout(() => { statusEl.textContent = ''; }, 3000);
+      }
+      return;
+    }
+    if (cardLaunchCooldowns.has(launchKey) || card.classList.contains('launching')) return;
+    cardLaunchCooldowns.add(launchKey);
+    card.classList.add('launching');
+    clearTimeout(statusClearTimer);
     if (statusEl) statusEl.textContent = 'Launching...';
+    let launchOk = false;
     try {
       const res = await fetch('/api/launch', {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({system, path, window_title: document.title})
+        body: JSON.stringify({system, path, filename, window_title: document.title})
       });
-      const data = await res.json();
-      if (statusEl) statusEl.textContent = data.ok ? 'Launched.' : ('Error: ' + data.error);
-      if (data.ok) {
+      const data = await res.json().catch(() => ({ ok: false, error: `HTTP ${res.status}` }));
+      launchOk = Boolean(res.ok && data.ok);
+      if (statusEl) statusEl.textContent = launchOk ? 'Launched.' : ('Error: ' + (data.error || `HTTP ${res.status}`));
+      if (launchOk) {
         startActiveSessionTracking();
       }
     } catch (err) {
       if (statusEl) statusEl.textContent = 'Error: ' + err;
     } finally {
       setTimeout(() => {
-        cardLaunchInFlight = false;
+        cardLaunchCooldowns.delete(launchKey);
         card.classList.remove('launching');
-        if (statusEl) statusEl.textContent = '';
-      }, 2000);
+        if (launchOk && statusEl && statusEl.textContent === 'Launched.') {
+          statusEl.textContent = '';
+        }
+      }, 3000);
     }
   }
 });
@@ -1420,8 +1470,20 @@ if (closeCoverPickerBtn && coverPickerModal) {
   });
 }
 
+let coverSearchSeq = 0;
+let coverSearchAbort = null;
+let coverApplyInFlight = false;
+
 async function searchAndRenderCovers(query) {
-  if (!currentPickerCard) return;
+  const targetCard = currentPickerCard;
+  if (!targetCard) return;
+  const seq = ++coverSearchSeq;
+  if (coverSearchAbort) {
+    coverSearchAbort.abort();
+  }
+  coverSearchAbort = new AbortController();
+  const signal = coverSearchAbort.signal;
+
   coverPickerStatus.style.display = 'block';
   coverPickerStatus.textContent = `Searching SteamGridDB for "${query}"...`;
   coverPickerGrid.innerHTML = '';
@@ -1433,47 +1495,71 @@ async function searchAndRenderCovers(query) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         query: query,
-        system: currentPickerCard.dataset.system,
-        filename: currentPickerCard.dataset.filename
-      })
+        system: targetCard.dataset.system,
+        filename: targetCard.dataset.filename
+      }),
+      signal
     });
-    const data = await res.json();
-    if (data.ok && data.grids && data.grids.length > 0) {
+    const data = await res.json().catch(() => ({ ok: false, error: `HTTP ${res.status}` }));
+    if (seq !== coverSearchSeq) return;
+    if (res.ok && data.ok && data.grids && data.grids.length > 0) {
       coverPickerStatus.textContent = `Found ${data.grids.length} box art choices. Click any cover to apply:`;
       data.grids.forEach(grid => {
         const item = document.createElement('div');
         item.className = 'cover-picker-item';
-        item.title = `Click to select: ${grid.game_title || ''} (${grid.width}x${grid.height})`;
-        item.innerHTML = `
-          <img src="${escapeHtml(grid.thumb || grid.url)}" alt="Box Art" loading="lazy">
-          ${grid.width && grid.height ? `<span class="cover-picker-dim">${grid.width}&times;${grid.height}</span>` : ''}
-          ${grid.author ? `<span class="cover-picker-author">by ${escapeHtml(grid.author)}</span>` : ''}
-        `;
+        const safeW = Number.isFinite(Number(grid.width)) ? Number(grid.width) : 0;
+        const safeH = Number.isFinite(Number(grid.height)) ? Number(grid.height) : 0;
+        item.title = `Click to select: ${grid.game_title || ''}${safeW && safeH ? ` (${safeW}x${safeH})` : ''}`;
+
+        const thumbUrl = safeAssetUrl(grid.thumb || grid.url);
+        if (thumbUrl) {
+          const thumbImg = document.createElement('img');
+          thumbImg.src = thumbUrl;
+          thumbImg.alt = 'Box Art';
+          thumbImg.loading = 'lazy';
+          item.appendChild(thumbImg);
+        }
+        if (safeW > 0 && safeH > 0) {
+          const dimSpan = document.createElement('span');
+          dimSpan.className = 'cover-picker-dim';
+          dimSpan.textContent = `${safeW}\u00d7${safeH}`;
+          item.appendChild(dimSpan);
+        }
+        if (grid.author) {
+          const authorSpan = document.createElement('span');
+          authorSpan.className = 'cover-picker-author';
+          authorSpan.textContent = `by ${grid.author}`;
+          item.appendChild(authorSpan);
+        }
+
         item.addEventListener('click', async () => {
+          if (coverApplyInFlight) return;
+          coverApplyInFlight = true;
           item.style.opacity = '0.4';
+          coverPickerGrid.style.pointerEvents = 'none';
           coverPickerStatus.textContent = 'Downloading and applying box art...';
           try {
             const applyRes = await fetch('/api/apply_cover', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({
-                system: currentPickerCard.dataset.system,
-                filename: currentPickerCard.dataset.filename,
+                system: targetCard.dataset.system,
+                filename: targetCard.dataset.filename,
                 image_url: grid.url
               })
             });
-            const applyData = await applyRes.json();
-            if (applyData.ok) {
-              const coverDiv = currentPickerCard.querySelector('.cover');
+            const applyData = await applyRes.json().catch(() => ({ ok: false, error: `HTTP ${applyRes.status}` }));
+            if (applyRes.ok && applyData.ok) {
+              const coverDiv = targetCard.querySelector('.cover');
               if (coverDiv) {
                 coverDiv.innerHTML = '';
                 const coverImg = document.createElement('img');
                 coverImg.src = `${applyData.cover}?t=${Date.now()}`;
-                coverImg.alt = currentPickerCard.dataset.filename || '';
+                coverImg.alt = targetCard.dataset.title || targetCard.dataset.filename || '';
                 coverImg.loading = 'lazy';
                 coverDiv.appendChild(coverImg);
               }
-              currentPickerCard.dataset.hasCover = 'true';
+              targetCard.dataset.hasCover = 'true';
               applyFilters();
               coverPickerModal.close();
             } else {
@@ -1483,6 +1569,9 @@ async function searchAndRenderCovers(query) {
           } catch (err) {
             alert('Error applying cover: ' + err);
             item.style.opacity = '1';
+          } finally {
+            coverApplyInFlight = false;
+            coverPickerGrid.style.pointerEvents = '';
           }
         });
         coverPickerGrid.appendChild(item);
@@ -1491,9 +1580,14 @@ async function searchAndRenderCovers(query) {
       coverPickerStatus.textContent = data.error || `No box art found for "${query}". Try searching a different title keyword above.`;
     }
   } catch (err) {
-    coverPickerStatus.textContent = 'Error connecting to server: ' + err;
+    if (err && err.name === 'AbortError') return;
+    if (seq === coverSearchSeq) {
+      coverPickerStatus.textContent = 'Error connecting to server: ' + err;
+    }
   } finally {
-    coverPickerSearchBtn.disabled = false;
+    if (seq === coverSearchSeq) {
+      coverPickerSearchBtn.disabled = false;
+    }
   }
 }
 
@@ -1534,21 +1628,22 @@ function applyFilters() {
   let favoritesVisible = 0;
   let hiddenVisible = 0;
   const systemCounts = {};
-
-  document.querySelectorAll('.system').forEach(section => {
-    systemCounts[section.dataset.systemSection] = 0;
-  });
+  const hiddenSystemCounts = {};
 
   document.querySelectorAll('.system').forEach(section => {
     const sysId = section.dataset.systemSection;
+    systemCounts[sysId] = 0;
+    hiddenSystemCounts[sysId] = 0;
     const cards = section.querySelectorAll('.card');
     let anyVisible = false;
 
     cards.forEach(card => {
       const isHidden = card.dataset.hidden === 'true';
       const isFavorite = card.dataset.favorite === 'true';
-      const title = card.querySelector('.title').textContent.trim().toLowerCase();
-      const matchesSearch = !searchQuery || title.includes(searchQuery);
+      if (card.dataset.searchTitle === undefined) {
+        card.dataset.searchTitle = (card.dataset.title || card.querySelector('.title')?.textContent || '').trim().toLowerCase();
+      }
+      const matchesSearch = !searchQuery || card.dataset.searchTitle.includes(searchQuery);
 
       let show;
       if (activeTarget === 'hidden') {
@@ -1571,26 +1666,26 @@ function applyFilters() {
       if (matchesSearch) {
         if (isHidden) {
           hiddenVisible++;
+          hiddenSystemCounts[sysId]++;
         } else {
           totalVisible++;
           if (isFavorite) favoritesVisible++;
-          if (systemCounts[sysId] !== undefined) {
-            systemCounts[sysId]++;
-          }
+          systemCounts[sysId]++;
         }
       }
     });
 
     const sectionMatches = ['all', 'favorites', 'hidden'].includes(activeTarget) || sysId === activeTarget;
-    section.style.display = (sectionMatches && anyVisible) ? '' : 'none';
+    const isEmptyActiveTab = (activeTarget === sysId && !searchQuery && cards.length === 0 && Boolean(section.querySelector('.empty')));
+    section.style.display = (sectionMatches && (anyVisible || isEmptyActiveTab)) ? '' : 'none';
 
     const headerCountSpan = section.querySelector('h2 .count');
     if (headerCountSpan) {
-      headerCountSpan.textContent = `(${systemCounts[sysId]})`;
+      headerCountSpan.textContent = `(${activeTarget === 'hidden' ? hiddenSystemCounts[sysId] : systemCounts[sysId]})`;
     }
   });
 
-  document.querySelectorAll('.tab').forEach(tab => {
+  document.querySelectorAll('.tabs .tab').forEach(tab => {
     const target = tab.dataset.target;
     let countSpan = tab.querySelector('.count');
 
@@ -1615,6 +1710,15 @@ function applyFilters() {
 const tabsNav = document.getElementById('tabsNav');
 const tabSlidingPill = document.getElementById('tabSlidingPill');
 let pillInitialized = false;
+let pillRafId = null;
+
+function scheduleSlidingPillUpdate(activeTab = null, animate = false) {
+  if (pillRafId !== null) cancelAnimationFrame(pillRafId);
+  pillRafId = requestAnimationFrame(() => {
+    pillRafId = null;
+    updateSlidingPill(activeTab, animate);
+  });
+}
 
 function updateSlidingPill(activeTab = null, animate = true) {
   if (!tabsNav || !tabSlidingPill) return;
@@ -1640,7 +1744,7 @@ function updateSlidingPill(activeTab = null, animate = true) {
     tabSlidingPill.style.width = `${w}px`;
     tabSlidingPill.style.height = `${h}px`;
     tabSlidingPill.style.opacity = '1';
-    void tabSlidingPill.offsetWidth; // Force reflow
+    void tabSlidingPill.offsetWidth; // Force reflow once per snap
     tabSlidingPill.style.transition = prevTransition;
   } else {
     tabSlidingPill.style.transform = `translate3d(${x}px, ${y}px, 0)`;
@@ -1655,19 +1759,19 @@ function updateSlidingPill(activeTab = null, animate = true) {
   }
 }
 
-window.addEventListener('resize', () => updateSlidingPill(null, false));
+window.addEventListener('resize', () => scheduleSlidingPillUpdate(null, false));
 if (window.ResizeObserver && tabsNav) {
-  const ro = new ResizeObserver(() => updateSlidingPill(null, false));
+  const ro = new ResizeObserver(() => scheduleSlidingPillUpdate(null, false));
   ro.observe(tabsNav);
 }
 if (document.fonts && document.fonts.ready) {
-  document.fonts.ready.then(() => updateSlidingPill(null, false));
+  document.fonts.ready.then(() => scheduleSlidingPillUpdate(null, false));
 }
-window.addEventListener('load', () => updateSlidingPill(null, false));
+window.addEventListener('load', () => scheduleSlidingPillUpdate(null, false));
 
-document.querySelectorAll('.tab').forEach(tab => {
+document.querySelectorAll('.tabs .tab').forEach(tab => {
   tab.addEventListener('click', () => {
-    document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+    document.querySelectorAll('.tabs .tab').forEach(t => t.classList.remove('active'));
     tab.classList.add('active');
     activeTarget = tab.dataset.target;
     applyFilters();
@@ -1677,6 +1781,7 @@ document.querySelectorAll('.tab').forEach(tab => {
 
 const searchInput = document.getElementById('searchInput');
 const clearSearchBtn = document.getElementById('clearSearchBtn');
+let searchDebounceTimer = null;
 
 function updateClearButton() {
   if (searchInput.value.length > 0) {
@@ -1688,7 +1793,8 @@ function updateClearButton() {
 
 searchInput.addEventListener('input', () => {
   updateClearButton();
-  applyFilters();
+  clearTimeout(searchDebounceTimer);
+  searchDebounceTimer = setTimeout(applyFilters, 120);
 });
 
 clearSearchBtn.addEventListener('click', () => {
@@ -1821,7 +1927,6 @@ const refreshBtn = document.getElementById('refreshBtn');
 const settingsBtn = document.getElementById('settingsBtn');
 const closeSettingsBtn = document.getElementById('closeSettingsBtn');
 const closeSettingsModalBtn = document.getElementById('closeSettingsModalBtn');
-const closeConsolesModalBtn = document.getElementById('closeConsolesModalBtn');
 const saveSettingsBtn = document.getElementById('saveSettingsBtn');
 const resetDefaultsBtn = document.getElementById('resetDefaultsBtn');
 const catalogTitleInput = document.getElementById('catalogTitleInput');
@@ -1923,55 +2028,55 @@ const visibilityToggles = {
 const CONSOLE_ICON_MAP = [
   // Nintendo
   { pattern: /switch\s*2/i, src: '/static/icons/switch2/nintendo-switch-2.svg' },
-  { pattern: /switch/i, src: '/static/icons/nintendo-switch.svg' },
-  { pattern: /wii\s*u/i, src: '/static/icons/nintendo-wiiu.svg' },
-  { pattern: /wii/i, src: '/static/icons/nintendo-wii.svg' },
-  { pattern: /gamecube|ngc|\bgc\b/i, src: '/static/icons/nintendo-gamecube.svg' },
-  { pattern: /n64|nintendo\s*64/i, src: '/static/icons/nintendo-n64.svg?v=2' },
-  { pattern: /snes|super\s*nintendo|sfc|super\s*famicom/i, src: '/static/icons/nintendo-snes.svg' },
-  { pattern: /nes|famicom/i, src: '/static/icons/nintendo-nes.svg' },
-  { pattern: /gba|game\s*boy\s*advance/i, src: '/static/icons/nintendo-gba.svg' },
-  { pattern: /gbc|game\s*boy\s*color/i, src: '/static/icons/nintendo-gameboy.svg' },
-  { pattern: /game\s*boy|\bgb\b/i, src: '/static/icons/nintendo-gameboy.svg' },
-  { pattern: /3ds/i, src: '/static/icons/nintendo-3ds.svg' },
-  { pattern: /nds|nintendo\s*ds|\bds\b/i, src: '/static/icons/nintendo-ds.svg' },
-  // PlayStation
-  { pattern: /ps5|playstation\s*5/i, src: '/static/icons/playstation-ps5.svg' },
-  { pattern: /ps4|playstation\s*4/i, src: '/static/icons/playstation-ps4.svg' },
-  { pattern: /ps3|playstation\s*3/i, src: '/static/icons/playstation-ps3.svg' },
-  { pattern: /ps2|playstation\s*2/i, src: '/static/icons/playstation-ps2.svg' },
-  { pattern: /ps1|psx|playstation\s*1|playstation/i, src: '/static/icons/playstation-ps1.svg' },
-  { pattern: /psp|playstation\s*portable/i, src: '/static/icons/playstation-psp.svg' },
-  { pattern: /psvita|vita/i, src: '/static/icons/playstation-psvita.svg' },
+  { pattern: /switch/i, src: '/static/icons/switch/nintendo-switch.svg' },
+  { pattern: /wii\s*u/i, src: '/static/icons/wiiu/nintendo-wiiu.svg' },
+  { pattern: /wii/i, src: '/static/icons/wii/nintendo-wii.svg' },
+  { pattern: /gamecube|ngc|\bgc\b/i, src: '/static/icons/gamecube/nintendo-gamecube.svg' },
+  { pattern: /n64|nintendo\s*64/i, src: '/static/icons/n64/nintendo-n64.svg' },
+  { pattern: /snes|super\s*nintendo|\bsfc\b|super\s*famicom/i, src: '/static/icons/snes/nintendo-snes.svg' },
+  { pattern: /\bnes\b|famicom/i, src: '/static/icons/nes/nintendo-nes.svg' },
+  { pattern: /gba|game\s*boy\s*advance/i, src: '/static/icons/gba/nintendo-gba.svg' },
+  { pattern: /gbc|game\s*boy\s*color/i, src: '/static/icons/gameboy/nintendo-gameboy.svg' },
+  { pattern: /game\s*boy|\bgb\b/i, src: '/static/icons/gameboy/nintendo-gameboy.svg' },
+  { pattern: /3ds/i, src: '/static/icons/3ds/nintendo-3ds.svg' },
+  { pattern: /nds|nintendo\s*ds|\bds\b/i, src: '/static/icons/ds/nintendo-ds.svg' },
+  // PlayStation (specific handhelds before generic playstation fallback)
+  { pattern: /ps5|playstation\s*5/i, src: '/static/icons/ps5/playstation-ps5.svg' },
+  { pattern: /ps4|playstation\s*4/i, src: '/static/icons/ps4/playstation-ps4.svg' },
+  { pattern: /ps3|playstation\s*3/i, src: '/static/icons/ps3/playstation-ps3.svg' },
+  { pattern: /ps2|playstation\s*2/i, src: '/static/icons/ps2/playstation-ps2.svg' },
+  { pattern: /psp|playstation\s*portable/i, src: '/static/icons/psp/playstation-psp.svg' },
+  { pattern: /psvita|playstation\s*vita|\bvita\b/i, src: '/static/icons/psvita/playstation-psvita.svg' },
+  { pattern: /ps1|psx|playstation\s*1|playstation/i, src: '/static/icons/ps1/playstation-ps1.svg' },
   // Xbox
-  { pattern: /xbox\s*360|x360/i, src: '/static/icons/xbox-360.svg' },
-  { pattern: /xbox\s*one|xbone/i, src: '/static/icons/xbox-one.svg' },
-  { pattern: /series\s*[xs]|xbox\s*series/i, src: '/static/icons/xbox-series.svg' },
-  { pattern: /xbox/i, src: '/static/icons/xbox-original.svg' },
+  { pattern: /xbox\s*360|x360/i, src: '/static/icons/xbox360/xbox-360.svg' },
+  { pattern: /xbox\s*one|xbone/i, src: '/static/icons/xboxone/xbox-one.svg' },
+  { pattern: /series\s*[xs]|xbox\s*series/i, src: '/static/icons/xboxseries/xbox-series.svg' },
+  { pattern: /xbox/i, src: '/static/icons/xbox/xbox-original.svg' },
   // Sega
-  { pattern: /dreamcast|\bdc\b/i, src: '/static/icons/sega-dreamcast.svg' },
-  { pattern: /saturn/i, src: '/static/icons/sega-saturn.svg' },
-  { pattern: /genesis|mega\s*drive|\bmd\b/i, src: '/static/icons/sega-genesis.svg' },
-  { pattern: /master\s*system|\bsms\b/i, src: '/static/icons/sega-master-system.svg' },
-  { pattern: /sega\s*cd|mega\s*cd/i, src: '/static/icons/sega-cd.svg' },
-  { pattern: /32x|sega\s*32x/i, src: '/static/icons/sega-32x.svg' },
-  { pattern: /game\s*gear|\bgg\b/i, src: '/static/icons/sega-gamegear.svg' },
-  { pattern: /sega/i, src: '/static/icons/sega-genesis.svg' },
+  { pattern: /dreamcast|\bdc\b/i, src: '/static/icons/dreamcast/sega-dreamcast.svg' },
+  { pattern: /saturn/i, src: '/static/icons/saturn/sega-saturn.svg' },
+  { pattern: /genesis|mega\s*drive|\bmd\b/i, src: '/static/icons/genesis/sega-genesis.svg' },
+  { pattern: /master\s*system|\bsms\b/i, src: '/static/icons/mastersystem/sega-master-system.svg' },
+  { pattern: /sega\s*cd|mega\s*cd/i, src: '/static/icons/segacd/sega-cd.svg' },
+  { pattern: /32x|sega\s*32x/i, src: '/static/icons/sega32x/sega-32x.svg' },
+  { pattern: /game\s*gear|\bgg\b/i, src: '/static/icons/gamegear/sega-gamegear.svg' },
+  { pattern: /sega/i, src: '/static/icons/genesis/sega-genesis.svg' },
   // Atari
-  { pattern: /2600|atari\s*2600/i, src: '/static/icons/atari-2600.svg' },
-  { pattern: /5200|atari\s*5200/i, src: '/static/icons/atari-5200.svg' },
-  { pattern: /7800|atari\s*7800/i, src: '/static/icons/atari-7800.svg' },
-  { pattern: /lynx|atari\s*lynx/i, src: '/static/icons/atari-lynx.svg' },
-  { pattern: /jaguar|atari\s*jaguar/i, src: '/static/icons/atari-jaguar.svg' },
-  { pattern: /atari/i, src: '/static/icons/atari-2600.svg' },
+  { pattern: /2600|atari\s*2600/i, src: '/static/icons/atari2600/atari-2600.svg' },
+  { pattern: /5200|atari\s*5200/i, src: '/static/icons/atari5200/atari-5200.svg' },
+  { pattern: /7800|atari\s*7800/i, src: '/static/icons/atari7800/atari-7800.svg' },
+  { pattern: /lynx|atari\s*lynx/i, src: '/static/icons/atarilynx/atari-lynx.svg' },
+  { pattern: /jaguar|atari\s*jaguar/i, src: '/static/icons/atarijaguar/atari-jaguar.svg' },
+  { pattern: /atari/i, src: '/static/icons/atari2600/atari-2600.svg' },
   // Commodore
-  { pattern: /c64|commodore\s*64/i, src: '/static/icons/commodore-64.svg' },
-  { pattern: /amiga/i, src: '/static/icons/commodore-amiga.svg' },
-  { pattern: /vic20|vic-20/i, src: '/static/icons/commodore-vic20.svg' },
-  { pattern: /commodore/i, src: '/static/icons/commodore-64.svg' },
+  { pattern: /c64|commodore\s*64/i, src: '/static/icons/c64/commodore-64.svg' },
+  { pattern: /amiga/i, src: '/static/icons/amiga/commodore-amiga.svg' },
+  { pattern: /vic20|vic-20/i, src: '/static/icons/vic20/commodore-vic20.svg' },
+  { pattern: /commodore/i, src: '/static/icons/c64/commodore-64.svg' },
   // Arcade / Retro
-  { pattern: /neogeo|neo-geo|mvs|aes/i, src: '/static/icons/neogeo.svg' },
-  { pattern: /arcade|mame|fbneo|fba/i, src: '/static/icons/retro-arcade.svg' }
+  { pattern: /neogeo|neo-geo|\b(mvs|aes)\b/i, src: '/static/icons/neogeo/neogeo.svg' },
+  { pattern: /arcade|mame|fbneo|\bfba\b/i, src: '/static/icons/arcade/retro-arcade.svg' }
 ];
 
 function matchIconForCategory(sysId, sysName) {
@@ -1991,6 +2096,17 @@ function matchIconForCategory(sysId, sysName) {
   return '/static/icons/retro/retro-gamepad.svg';
 }
 
+function setIconImg(container, rawSrc) {
+  container.textContent = '';
+  const safeSrc = safeAssetUrl(rawSrc);
+  if (!safeSrc) return;
+  const img = document.createElement('img');
+  img.src = safeSrc;
+  img.alt = '';
+  img.loading = 'lazy';
+  container.appendChild(img);
+}
+
 function matchAndPopulateCategoryIcons() {
   document.querySelectorAll('.tabs .tab').forEach(tab => {
     const target = tab.dataset.target;
@@ -1998,22 +2114,20 @@ function matchAndPopulateCategoryIcons() {
     const iconSpan = tab.querySelector('.tab-icon');
     if (!iconSpan) return;
 
-    // Check if a custom manual override is set for this tab
-    if (typeof tabIconsOverrides === 'object' && tabIconsOverrides && tabIconsOverrides[target]) {
-      const customSrc = tabIconsOverrides[target];
-      iconSpan.innerHTML = `<img src="${encodeURI(customSrc)}" alt="" loading="lazy">`;
+    // Check if a custom manual override is set for this tab (own properties only)
+    if (typeof tabIconsOverrides === 'object' && tabIconsOverrides && Object.hasOwn(tabIconsOverrides, target) && tabIconsOverrides[target]) {
+      setIconImg(iconSpan, tabIconsOverrides[target]);
       return;
     }
 
     if (target === 'all') {
-      iconSpan.innerHTML = '<img src="/static/icons/retro-gamepad.svg" alt="" loading="lazy">';
+      setIconImg(iconSpan, '/static/icons/retro/retro-gamepad.svg');
     } else if (target === 'favorites') {
       iconSpan.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" stroke="none"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>';
     } else if (target === 'hidden') {
       iconSpan.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"></path><line x1="1" y1="1" x2="23" y2="23"></line></svg>';
     } else {
-      const iconSrc = matchIconForCategory(target, sysName);
-      iconSpan.innerHTML = `<img src="${iconSrc}" alt="" loading="lazy">`;
+      setIconImg(iconSpan, matchIconForCategory(target, sysName));
     }
   });
 }
@@ -2041,11 +2155,12 @@ function updateActivePresetState() {
     }
   }
 
-  // Check custom themes if not matched
+  // Check custom themes if not matched (ignore derived keys like accent_contrast)
   if (!matchedElement && typeof customThemes === 'object' && customThemes) {
     for (const [tName, tColors] of Object.entries(customThemes)) {
       let match = true;
       for (const [cKey, cVal] of Object.entries(tColors)) {
+        if (!Object.hasOwn(colorInputs, cKey)) continue;
         if (current[cKey] !== (cVal || '').toLowerCase()) {
           match = false;
           break;
@@ -2066,7 +2181,7 @@ function updateActivePresetState() {
 
 function applyLiveTheme() {
   for (const [key, item] of Object.entries(colorInputs)) {
-    const val = normalizeHex(getColorValue(item)) || item.picker.getAttribute('data-color') || '#14161a';
+    const val = normalizeHex(getColorValue(item)) || '#14161a';
     document.documentElement.style.setProperty(item.cssVar, val);
   }
   const accentVal = normalizeHex(getColorValue(colorInputs.accent_color)) || '#3a7bd5';
@@ -2081,9 +2196,9 @@ function applyLiveTheme() {
 }
 
 function ensureValidActiveTab() {
-  const activeTab = document.querySelector('.tab.active');
+  const activeTab = document.querySelector('.tabs .tab.active');
   if (!activeTab || window.getComputedStyle(activeTab).display === 'none') {
-    const tabs = Array.from(document.querySelectorAll('.tab'));
+    const tabs = Array.from(document.querySelectorAll('.tabs .tab'));
     const firstVisible = tabs.find(t => window.getComputedStyle(t).display !== 'none');
     if (firstVisible) {
       tabs.forEach(t => t.classList.remove('active'));
@@ -2184,9 +2299,15 @@ function initColorPicker() {
     settingsDialog.addEventListener('close', closePopover);
     const modalBody = settingsDialog.querySelector('.modal-body');
     if (modalBody) {
+      let popoverPosRaf = null;
       modalBody.addEventListener('scroll', () => {
-        if (!popover.classList.contains('hidden') && activeColorPicker.activeButton) {
-          openPopover(activeColorPicker.activeButton);
+        if (!popover.classList.contains('hidden') && activeColorPicker.activeButton && popoverPosRaf === null) {
+          popoverPosRaf = requestAnimationFrame(() => {
+            popoverPosRaf = null;
+            if (!popover.classList.contains('hidden') && activeColorPicker.activeButton) {
+              positionPopover(activeColorPicker.activeButton);
+            }
+          });
         }
       }, { passive: true });
     }
@@ -2196,11 +2317,35 @@ function initColorPicker() {
     if (activeColorPicker.originalColor) {
       applyActiveColor(activeColorPicker.originalColor, activeColorPicker.originalColor, 50);
     }
+    if (activeColorPicker.inputId === 'colAccent' && activeColorPicker.originalTabActiveText) {
+      setColorValue('tab_active_text', activeColorPicker.originalTabActiveText);
+      applyLiveTheme();
+    }
     closePopover();
   }
 
   if (cancelBtn) cancelBtn.addEventListener('click', cancelAndRevert);
   if (doneBtn) doneBtn.addEventListener('click', closePopover);
+
+  function positionPopover(btn) {
+    const rect = btn.getBoundingClientRect();
+    const popoverWidth = popover.offsetWidth || 340;
+    const popoverHeight = popover.offsetHeight || 135;
+
+    let left = Math.round(rect.left + (rect.width / 2) - (popoverWidth / 2));
+    if (left + popoverWidth > window.innerWidth - 12) {
+      left = window.innerWidth - popoverWidth - 12;
+    }
+    if (left < 12) left = 12;
+
+    let top = Math.round(rect.bottom + 6);
+    if (top + popoverHeight > window.innerHeight - 12) {
+      top = Math.max(12, Math.round(rect.top - popoverHeight - 6));
+    }
+
+    popover.style.top = `${top}px`;
+    popover.style.left = `${left}px`;
+  }
 
   function openPopover(btn) {
     if (activeColorPicker.activeButton) {
@@ -2226,6 +2371,7 @@ function initColorPicker() {
     activeColorPicker.hexId = hexId;
     activeColorPicker.varName = varName;
     activeColorPicker.originalColor = currentVal;
+    activeColorPicker.originalTabActiveText = (inputId === 'colAccent') ? getColorValue(colorInputs.tab_active_text) : null;
     activeColorPicker.baseColor = currentVal;
     activeColorPicker.currentColor = currentVal;
     activeColorPicker.shade = 50;
@@ -2245,23 +2391,7 @@ function initColorPicker() {
     });
 
     popover.classList.remove('hidden');
-    const rect = btn.getBoundingClientRect();
-    const popoverWidth = popover.offsetWidth || 340;
-    const popoverHeight = popover.offsetHeight || 135;
-
-    let left = Math.round(rect.left + (rect.width / 2) - (popoverWidth / 2));
-    if (left + popoverWidth > window.innerWidth - 12) {
-      left = window.innerWidth - popoverWidth - 12;
-    }
-    if (left < 12) left = 12;
-
-    let top = Math.round(rect.bottom + 6);
-    if (top + popoverHeight > window.innerHeight - 12) {
-      top = Math.max(12, Math.round(rect.top - popoverHeight - 6));
-    }
-
-    popover.style.top = `${top}px`;
-    popover.style.left = `${left}px`;
+    positionPopover(btn);
   }
 
   function applyActiveColor(newHex, baseColor, shadeVal) {
@@ -2359,10 +2489,10 @@ function initColorPicker() {
     closePopover();
   });
 
-  // Dismiss on Escape key
+  // Dismiss and revert on Escape key
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && !popover.classList.contains('hidden')) {
-      closePopover();
+      cancelAndRevert();
     }
   });
 }
@@ -2374,27 +2504,36 @@ const themePresetsGrid = document.getElementById('themePresetsGrid');
 const customThemeNameInput = document.getElementById('customThemeNameInput');
 const saveThemePresetBtn = document.getElementById('saveThemePresetBtn');
 const saveThemeMsg = document.getElementById('saveThemeMsg');
+let saveThemeMsgTimer = null;
 
 function showSaveThemeMessage(msg, isSuccess = true) {
   if (!saveThemeMsg) return;
   saveThemeMsg.textContent = msg;
   saveThemeMsg.className = 'save-theme-msg ' + (isSuccess ? 'success' : 'error');
   saveThemeMsg.style.display = 'block';
-  setTimeout(() => {
+  clearTimeout(saveThemeMsgTimer);
+  saveThemeMsgTimer = setTimeout(() => {
     if (saveThemeMsg) saveThemeMsg.style.display = 'none';
   }, 3500);
 }
 
 function renderCustomThemes() {
   if (!themePresetsGrid) return;
-  // Remove existing custom preset buttons
-  themePresetsGrid.querySelectorAll('.custom-preset-btn').forEach(el => el.remove());
+  // Remove existing custom preset wrappers
+  themePresetsGrid.querySelectorAll('.custom-preset-item').forEach(el => el.remove());
 
   const entries = Object.entries(customThemes || {});
   entries.forEach(([name, colors]) => {
+    const wrap = document.createElement('div');
+    wrap.className = 'custom-preset-item';
+    wrap.style.position = 'relative';
+    wrap.style.display = 'flex';
+    wrap.style.alignItems = 'stretch';
+
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'preset-btn custom-preset-btn';
+    btn.style.flex = '1';
     btn.dataset.themeName = name;
 
     const swatch = document.createElement('span');
@@ -2406,6 +2545,9 @@ function renderCustomThemes() {
     const nameSpan = document.createElement('span');
     nameSpan.className = 'theme-name-text';
     nameSpan.textContent = name;
+
+    btn.appendChild(swatch);
+    btn.appendChild(nameSpan);
 
     const delBtn = document.createElement('button');
     delBtn.type = 'button';
@@ -2436,10 +2578,6 @@ function renderCustomThemes() {
       }
     });
 
-    btn.appendChild(swatch);
-    btn.appendChild(nameSpan);
-    btn.appendChild(delBtn);
-
     btn.addEventListener('click', () => {
       document.querySelectorAll('.preset-btn, .custom-preset-btn').forEach(b => b.classList.remove('active'));
       btn.classList.add('active');
@@ -2451,7 +2589,9 @@ function renderCustomThemes() {
       applyLiveTheme();
     });
 
-    themePresetsGrid.appendChild(btn);
+    wrap.appendChild(btn);
+    wrap.appendChild(delBtn);
+    themePresetsGrid.appendChild(wrap);
   });
   updateActivePresetState();
 }
@@ -2540,14 +2680,17 @@ let selectedIconUrl = {{ (settings.icon or '/static/favicon.png') | tojson }};
 async function loadDynamicIcons() {
   try {
     const res = await fetch('/api/icons');
+    if (!res.ok) return;
     const data = await res.json();
     if (data.ok) {
       dynamicIconGroups = data.groups || [];
       dynamicIconCategories = data.categories || [];
       dynamicIconsList = data.icons || [];
       renderDynamicCategoryTabs();
-      renderIconGrid('all');
+      const activeHeaderCat = iconCatTabs?.querySelector('.icon-cat-btn.active')?.dataset.cat || 'all';
+      renderIconGrid(activeHeaderCat);
       matchAndPopulateCategoryIcons();
+      renderTabIconsCustomList();
     }
   } catch (err) {
     console.error('Failed to load dynamic icons:', err);
@@ -2636,9 +2779,9 @@ function renderIconGrid(filterCat = 'all') {
 function setLiveIcon(src) {
   if (typeof src !== 'string') return;
   const cleanSrc = src.trim();
-  if (!cleanSrc || /^javascript:/i.test(cleanSrc)) return;
+  const safeUri = safeAssetUrl(cleanSrc);
+  if (!safeUri) return;
   selectedIconUrl = cleanSrc;
-  const safeUri = encodeURI(cleanSrc);
   const favLink = document.getElementById('faviconLink');
   if (favLink) favLink.href = safeUri;
   const headerIcon = document.getElementById('headerIcon');
@@ -2652,7 +2795,11 @@ function setLiveIcon(src) {
 if (customIconUrl) {
   customIconUrl.addEventListener('input', () => {
     const url = customIconUrl.value.trim();
-    if (url) setLiveIcon(url);
+    if (!url) {
+      selectedIconUrl = '';
+      return;
+    }
+    setLiveIcon(url);
   });
 }
 
@@ -2688,8 +2835,22 @@ if (iconFileInput) {
       }
     } catch (err) {
       alert('Failed to upload icon: ' + err);
+    } finally {
+      iconFileInput.value = '';
     }
   });
+}
+
+async function saveTabIconsOnly() {
+  try {
+    await fetch('/api/settings', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ tab_icons: tabIconsOverrides })
+    });
+  } catch (err) {
+    console.warn('Could not save tab icons:', err);
+  }
 }
 
 const tabPickerUploadInput = document.getElementById('tabPickerUploadInput');
@@ -2718,9 +2879,10 @@ if (tabPickerUploadInput) {
       if (data.ok && data.icon) {
         if (activePickerTabTarget) {
           tabIconsOverrides[activePickerTabTarget] = data.icon;
+          updateTabPickerCurrentDisplay();
           renderTabIconsCustomList();
           matchAndPopulateCategoryIcons();
-          saveAllSettings();
+          await saveTabIconsOnly();
         }
         await loadDynamicIcons();
         if (tabIconPickerCatTabs) {
@@ -2734,6 +2896,8 @@ if (tabPickerUploadInput) {
       }
     } catch (err) {
       alert('Upload error: ' + err);
+    } finally {
+      tabPickerUploadInput.value = '';
     }
   });
 }
@@ -2762,13 +2926,16 @@ async function promptCreateIconFolder() {
     const data = await res.json();
     if (data.ok) {
       await loadDynamicIcons();
+      const catEntry = dynamicIconCategories.find(c => c.id === data.folder);
+      const targetGroup = catEntry?.group?.toLowerCase() || 'retro';
       if (tabIconPickerCatTabs) {
         tabIconPickerCatTabs.querySelectorAll('.icon-cat-btn').forEach(b => {
-          b.classList.toggle('active', b.dataset.cat === data.folder);
+          b.classList.toggle('active', b.dataset.cat === targetGroup);
         });
       }
-      renderTabIconPickerGrid(data.folder);
-      alert(`Created console folder "${data.folder}". Drop icons into static/icons/${data.folder}/ to display them here!`);
+      renderTabIconPickerGrid(targetGroup);
+      renderIconGrid(iconCatTabs?.querySelector('.icon-cat-btn.active')?.dataset.cat || 'all');
+      alert(`Created console folder "${data.folder}". Drop icons into static/icons/${data.folder}/ to display them under the ${targetGroup} group!`);
     } else {
       alert('Failed to create folder: ' + (data.error || 'Unknown error'));
     }
@@ -2833,9 +3000,9 @@ function getTabCurrentIconInfo(target, name) {
   }
 
   if (target === 'all') {
-    src = '/static/icons/retro-gamepad.svg';
+    src = '/static/icons/retro/retro-gamepad.svg';
     displayName = 'Retro Gamepad';
-    previewHtml = `<img src="/static/icons/retro-gamepad.svg" alt="All" loading="lazy">`;
+    previewHtml = `<img src="/static/icons/retro/retro-gamepad.svg" alt="All" loading="lazy">`;
     return { src, name: displayName, previewHtml, isCustom: false, group: 'all' };
   }
   if (target === 'favorites') {
@@ -2947,7 +3114,7 @@ function renderTabIconPickerGrid(filterCat = 'all') {
         }
         renderTabIconsCustomList();
         matchAndPopulateCategoryIcons();
-        saveAllSettings();
+        saveTabIconsOnly();
       }
     });
     tabIconPickerGrid.appendChild(tile);
@@ -2960,9 +3127,10 @@ function openTabIconPicker(target, sysName) {
   if (tabIconPickerTitle) {
     tabIconPickerTitle.textContent = `Choose Icon for "${sysName || target}"`;
   }
+  const info = getTabCurrentIconInfo(target, sysName);
+  activePickerCurrentSrc = info.src;
   updateTabPickerCurrentDisplay();
 
-  const info = getTabCurrentIconInfo(target, sysName);
   let defaultGroup = (info.group && info.group !== 'custom') ? info.group : 'all';
   if (defaultGroup === 'all') {
     const cleanTarget = (target || '').toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -2997,6 +3165,11 @@ if (closeTabIconPickerBtn && tabIconPickerModal) {
 if (cancelTabIconPickerBtn && tabIconPickerModal) {
   cancelTabIconPickerBtn.addEventListener('click', () => tabIconPickerModal.close());
 }
+if (tabIconPickerModal) {
+  tabIconPickerModal.addEventListener('click', (e) => {
+    if (e.target === tabIconPickerModal) tabIconPickerModal.close();
+  });
+}
 
 const tabPickerResetCurrentBtn = document.getElementById('tabPickerResetCurrentBtn');
 if (tabPickerResetCurrentBtn) {
@@ -3008,7 +3181,7 @@ if (tabPickerResetCurrentBtn) {
       renderTabIconPickerGrid(activeBtn?.dataset.cat || 'all');
       renderTabIconsCustomList();
       matchAndPopulateCategoryIcons();
-      saveAllSettings();
+      saveTabIconsOnly();
     }
   });
 }
@@ -3028,7 +3201,8 @@ function renderTabIconsCustomList() {
     }
   });
 
-  const overrideKeys = Object.keys(tabIconsOverrides || {});
+  const validTargets = new Set(tabs.map(t => t.target));
+  const overrideKeys = Object.keys(tabIconsOverrides || {}).filter(k => validTargets.has(k));
   if (tabIconsOverrideCount) {
     if (overrideKeys.length > 0) {
       tabIconsOverrideCount.textContent = `${overrideKeys.length} custom`;
@@ -3048,7 +3222,7 @@ function renderTabIconsCustomList() {
 
     const item = document.createElement('button');
     item.type = 'button';
-    item.className = 'custom-tab-item tab' + (isCustom ? ' custom-active' : '');
+    item.className = 'custom-tab-item' + (isCustom ? ' custom-active' : '');
     item.dataset.target = target;
     item.title = `Click to edit icon for ${name}`;
     item.innerHTML = `
@@ -3060,7 +3234,7 @@ function renderTabIconsCustomList() {
         <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"></path><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path></svg>
       </span>
       ${isCustom ? `
-      <span class="tab-reset-btn" title="Reset to auto default">
+      <span class="tab-reset-btn" role="button" tabindex="0" aria-label="Reset ${escapeHtml(name)} icon to auto default" title="Reset to auto default">
         <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
       </span>` : ''}
     `;
@@ -3072,17 +3246,27 @@ function renderTabIconsCustomList() {
         delete tabIconsOverrides[target];
         renderTabIconsCustomList();
         matchAndPopulateCategoryIcons();
-        saveAllSettings();
+        saveTabIconsOnly();
         return;
       }
       openTabIconPicker(target, name);
+    });
+    item.addEventListener('keydown', (e) => {
+      const resetBtn = e.target.closest('.tab-reset-btn');
+      if (resetBtn && (e.key === 'Enter' || e.key === ' ')) {
+        e.preventDefault();
+        e.stopPropagation();
+        delete tabIconsOverrides[target];
+        renderTabIconsCustomList();
+        matchAndPopulateCategoryIcons();
+        saveTabIconsOnly();
+      }
     });
 
     tabIconsList.appendChild(item);
   });
 }
 
-renderTabIconsCustomList();
 loadDynamicIcons();
 
 // Refresh & Rescan
@@ -3123,15 +3307,11 @@ settingsBtn.addEventListener('click', () => {
   settingsDialog.showModal();
   loadDynamicIcons();
   loadConfigData();
-  renderTabIconsCustomList();
   if (typeof checkForUpdates === 'function') checkForUpdates(true);
 });
 closeSettingsBtn.addEventListener('click', closeSettingsWithCheck);
 if (closeSettingsModalBtn) {
   closeSettingsModalBtn.addEventListener('click', closeSettingsWithCheck);
-}
-if (closeConsolesModalBtn) {
-  closeConsolesModalBtn.addEventListener('click', closeSettingsWithCheck);
 }
 
 // Never automatically close settings on accidental outside clicks or Escape key
@@ -3140,10 +3320,20 @@ settingsDialog.addEventListener('cancel', (e) => {
 });
 
 // Save settings to backend
+let settingsSaveInFlight = false;
+let configLoaded = false;
+let apiKeyDirty = false;
+let lastLoadedConfig = null;
+let yamlDirty = false;
+let consolesFormDirty = false;
+
 async function saveAllSettings() {
+  if (settingsSaveInFlight) return;
+  settingsSaveInFlight = true;
+
   const theme = {};
   for (const [key, item] of Object.entries(colorInputs)) {
-    theme[key] = normalizeHex(getColorValue(item)) || item.picker.getAttribute('data-color') || '#14161A';
+    theme[key] = normalizeHex(getColorValue(item)) || '#14161A';
   }
   const accentVal = theme.accent_color || '#3A7BD5';
   theme.accent_contrast = getContrastColor(accentVal);
@@ -3153,7 +3343,7 @@ async function saveAllSettings() {
     visibility[key] = item.el ? item.el.checked : true;
   }
   const title = catalogTitleInput.value.trim() || 'ROMcat';
-  const icon = selectedIconUrl || customIconUrl.value.trim() || '/static/favicon.png';
+  const icon = customIconUrl.value.trim() || selectedIconUrl || '/static/favicon.png';
 
   saveSettingsBtn.textContent = 'Saving...';
   saveSettingsBtn.disabled = true;
@@ -3164,45 +3354,56 @@ async function saveAllSettings() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ title, icon, theme, custom_themes: customThemes, tab_icons: tabIconsOverrides, visibility })
     });
-    const data = await res.json();
+    const data = await res.json().catch(() => ({ ok: false, error: `HTTP ${res.status}` }));
+    if (!res.ok || !data.ok) {
+      saveSettingsBtn.textContent = 'Save';
+      saveSettingsBtn.disabled = false;
+      alert('Failed to save settings: ' + (data.error || `HTTP ${res.status}`));
+      return;
+    }
 
-    // Sync SteamGridDB API key from UI tab if edited
-    if (steamgriddbApiKeyInput) {
+    // Only sync SteamGridDB API key when config loaded successfully AND user edited the key
+    if (steamgriddbApiKeyInput && configLoaded && apiKeyDirty) {
       const currentApiKey = steamgriddbApiKeyInput.value.trim();
       try {
         const cfgRes = await fetch('/api/config');
         const cfgData = await cfgRes.json();
-        if (cfgData.ok && cfgData.config) {
+        if (cfgRes.ok && cfgData.ok && cfgData.config) {
           if (!cfgData.config.steamgriddb) cfgData.config.steamgriddb = {};
           if (cfgData.config.steamgriddb.api_key !== currentApiKey) {
             cfgData.config.steamgriddb.api_key = currentApiKey;
-            await fetch('/api/config', {
+            const saveCfgRes = await fetch('/api/config', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({ config: cfgData.config })
             });
+            const saveCfgData = await saveCfgRes.json().catch(() => ({ ok: false }));
+            if (saveCfgRes.ok && saveCfgData.ok) {
+              apiKeyDirty = false;
+              lastLoadedConfig = saveCfgData.config || cfgData.config;
+            } else {
+              console.warn('Could not save SteamGridDB API key:', saveCfgData.error || saveCfgRes.status);
+            }
+          } else {
+            apiKeyDirty = false;
           }
         }
-      } catch(e) {
+      } catch (e) {
         console.warn('Could not sync steamgriddb api key', e);
       }
     }
 
-    if (data.ok) {
-      saveSettingsBtn.textContent = 'Saved!';
-      setTimeout(() => {
-        saveSettingsBtn.textContent = 'Save';
-        saveSettingsBtn.disabled = false;
-      }, 1200);
-    } else {
-      alert('Error saving settings: ' + data.error);
+    saveSettingsBtn.textContent = 'Saved!';
+    setTimeout(() => {
       saveSettingsBtn.textContent = 'Save';
       saveSettingsBtn.disabled = false;
-    }
+    }, 1200);
   } catch (err) {
     alert('Failed to connect to server: ' + err);
     saveSettingsBtn.textContent = 'Save';
     saveSettingsBtn.disabled = false;
+  } finally {
+    settingsSaveInFlight = false;
   }
 }
 
@@ -3271,8 +3472,10 @@ if (resetDefaultsBtn) {
     matchAndPopulateCategoryIcons();
     saveAllSettings();
 
+    let resetFeedbackTimer = null;
     resetDefaultsBtn.textContent = 'Defaults Restored';
-    setTimeout(() => {
+    clearTimeout(resetFeedbackTimer);
+    resetFeedbackTimer = setTimeout(() => {
       resetDefaultsBtn.textContent = 'Reset to Defaults';
     }, 2000);
   });
@@ -3283,8 +3486,6 @@ const resetDefaultsHelpBtn = document.getElementById('resetDefaultsHelpBtn');
 const resetDefaultsHelpPopup = document.getElementById('resetDefaultsHelpPopup');
 
 // Disarm if settings modal closes
-if (closeSettingsBtn) closeSettingsBtn.addEventListener('click', disarmResetBtn);
-if (closeSettingsModalBtn) closeSettingsModalBtn.addEventListener('click', disarmResetBtn);
 if (settingsDialog) {
   settingsDialog.addEventListener('close', () => {
     disarmResetBtn();
@@ -3311,7 +3512,7 @@ if (viewHiddenBtn) {
     settingsDialog.close();
     activeTarget = 'hidden';
     let hiddenTab = null;
-    document.querySelectorAll('.tab').forEach(t => {
+    document.querySelectorAll('.tabs .tab').forEach(t => {
       const isHidden = t.dataset.target === 'hidden';
       t.classList.toggle('active', isHidden);
       if (isHidden) hiddenTab = t;
@@ -3328,8 +3529,6 @@ const tabAppearance = document.getElementById('tabAppearance');
 const tabWebpageIcon = document.getElementById('tabWebpageIcon');
 const tabUI = document.getElementById('tabUI');
 const tabConsoles = document.getElementById('tabConsoles');
-const generalModalFooter = document.getElementById('generalModalFooter');
-const consolesModalFooter = document.getElementById('consolesModalFooter');
 
 const steamgriddbApiKeyInput = document.getElementById('steamgriddbApiKeyInput');
 const toggleApiKeyVisibilityBtn = document.getElementById('toggleApiKeyVisibilityBtn');
@@ -3431,7 +3630,9 @@ modalNavTabs.forEach(tab => {
       else if (resetDefaultsBtn) resetDefaultsBtn.classList.add('hidden');
       if (resetDefaultsHelpPopup) resetDefaultsHelpPopup.classList.add('hidden');
       if (reloadConfigBtn) reloadConfigBtn.classList.remove('hidden');
-      loadConfigData();
+      if (!consolesFormDirty && !yamlDirty && !configLoaded) {
+        loadConfigData();
+      }
     }
   });
 });
@@ -3514,8 +3715,8 @@ if (modalRescanBtn) {
 }
 
 function escapeHtml(str) {
-  if (typeof str !== 'string') return '';
-  return str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  if (str === null || str === undefined) return '';
+  return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
 
 function getCollapsedConsoles() {
@@ -3812,18 +4013,13 @@ function renderSystemCard(sysId, sysData) {
     if (!confirm(`Remove console definition for "${displayName}"?`)) return;
 
     const currentKey = getCurrentKey();
-    if (currentKey) {
-      saveConsoleCollapsed(currentKey, false);
-    }
+    const prevParent = card.parentNode;
+    const prevNext = card.nextSibling;
 
     card.remove();
     updateCardReorderButtons();
 
     const remainingCards = systemsListContainer ? systemsListContainer.querySelectorAll('.system-config-card') : [];
-    if (remainingCards.length === 0 && systemsListContainer) {
-      systemsListContainer.innerHTML = '<p style="color: var(--text-muted); font-size: 0.85rem; margin: 6px 0;">No consoles configured yet. Click "+ Add Console" above to define your first emulator system.</p>';
-    }
-
     const configObj = collectConfigFromForm();
     if (Object.keys(configObj.systems || {}).length > 0) {
       try {
@@ -3832,10 +4028,17 @@ function renderSystemCard(sysId, sysData) {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ config: configObj })
         });
-        const data = await res.json();
-        if (data.ok) {
-          if (yamlConfigEditor && data.raw_yaml) {
-            yamlConfigEditor.value = data.raw_yaml;
+        const data = await res.json().catch(() => ({ ok: false, error: `HTTP ${res.status}` }));
+        if (res.ok && data.ok) {
+          if (currentKey) saveConsoleCollapsed(currentKey, false);
+          if (yamlConfigEditor && data.raw_yaml) yamlConfigEditor.value = data.raw_yaml;
+          lastLoadedConfig = data.config || configObj;
+          yamlDirty = false;
+          consolesFormDirty = false;
+          consolesConfigChanged = true;
+          populateFetchCoversSystemSelect(data.config?.systems || configObj.systems, data.systems_order);
+          if (remainingCards.length === 0 && systemsListContainer) {
+            systemsListContainer.innerHTML = '<p style="color: var(--text-muted); font-size: 0.85rem; margin: 6px 0;">No consoles configured yet. Click "+ Add Console" above to define your first emulator system.</p>';
           }
           if (configStatusAlert) {
             configStatusAlert.className = 'config-status-msg success';
@@ -3843,6 +4046,8 @@ function renderSystemCard(sysId, sysData) {
             configStatusAlert.style.display = 'block';
           }
         } else {
+          if (prevParent) prevParent.insertBefore(card, prevNext);
+          updateCardReorderButtons();
           if (configStatusAlert) {
             configStatusAlert.className = 'config-status-msg error';
             configStatusAlert.textContent = data.error || 'Failed to update config.yaml';
@@ -3850,9 +4055,19 @@ function renderSystemCard(sysId, sysData) {
           }
         }
       } catch (e) {
-        console.error('Failed to save config after removing console', e);
+        if (prevParent) prevParent.insertBefore(card, prevNext);
+        updateCardReorderButtons();
+        if (configStatusAlert) {
+          configStatusAlert.className = 'config-status-msg error';
+          configStatusAlert.textContent = 'Network error removing console: ' + e;
+          configStatusAlert.style.display = 'block';
+        }
       }
     } else {
+      consolesFormDirty = true;
+      if (remainingCards.length === 0 && systemsListContainer) {
+        systemsListContainer.innerHTML = '<p style="color: var(--text-muted); font-size: 0.85rem; margin: 6px 0;">No consoles configured yet. Click "+ Add Console" above to define your first emulator system.</p>';
+      }
       if (configStatusAlert) {
         configStatusAlert.className = 'config-status-msg';
         configStatusAlert.textContent = `Console "${displayName}" removed. Add a new console or edit raw YAML to save.`;
@@ -3930,14 +4145,18 @@ function populateFetchCoversSystemSelect(systemsObj, systemsOrder) {
 }
 
 function collectConfigFromForm() {
-  const apiKey = steamgriddbApiKeyInput ? steamgriddbApiKeyInput.value.trim() : '';
+  const baseConfig = (lastLoadedConfig && typeof lastLoadedConfig === 'object')
+    ? JSON.parse(JSON.stringify(lastLoadedConfig))
+    : {};
+  const prevSystems = (baseConfig.systems && typeof baseConfig.systems === 'object') ? baseConfig.systems : {};
+  const apiKey = steamgriddbApiKeyInput ? steamgriddbApiKeyInput.value.trim() : (baseConfig.steamgriddb?.api_key || '');
   const systems = {};
 
   if (systemsListContainer) {
     const cards = systemsListContainer.querySelectorAll('.system-config-card');
     cards.forEach(card => {
       const name = card.querySelector('.sys-name-input').value.trim();
-      let sysId = card.querySelector('.sys-id-input').value.trim();
+      let sysId = card.querySelector('.sys-id-input').value.trim().toLowerCase();
       if (!sysId && name) {
         sysId = name.toLowerCase().replace(/[^a-z0-9_-]/g, '');
       }
@@ -3945,14 +4164,18 @@ function collectConfigFromForm() {
 
       const rawFolder = card.querySelector('.sys-folder-input').value.trim();
       const folderLines = rawFolder.split('\n').map(l => l.trim().replace(/^["']|["']$/g, '')).filter(Boolean);
-      let folder = folderLines.length > 1 ? folderLines : (folderLines[0] || '');
+      const folder = folderLines.length > 1 ? folderLines : (folderLines[0] || '');
 
       const rawExts = card.querySelector('.sys-exts-input').value.trim();
       const exts = rawExts.split(/[,;\s]+/).map(e => e.trim()).filter(Boolean).map(e => e.startsWith('.') ? e : '.' + e);
 
       const command = card.querySelector('.sys-cmd-input').value.trim();
 
+      const existingEntry = (Object.hasOwn(prevSystems, sysId) && typeof prevSystems[sysId] === 'object' && prevSystems[sysId])
+        ? { ...prevSystems[sysId] }
+        : {};
       systems[sysId] = {
+        ...existingEntry,
         name: name || sysId,
         folder: folder,
         extensions: exts,
@@ -3961,19 +4184,40 @@ function collectConfigFromForm() {
     });
   }
 
-  return {
-    systems: systems,
-    steamgriddb: {
-      api_key: apiKey
-    }
+  baseConfig.systems = systems;
+  baseConfig.steamgriddb = {
+    ...(baseConfig.steamgriddb && typeof baseConfig.steamgriddb === 'object' ? baseConfig.steamgriddb : {}),
+    api_key: apiKey
   };
+  return baseConfig;
+}
+
+if (steamgriddbApiKeyInput) {
+  steamgriddbApiKeyInput.addEventListener('input', () => {
+    apiKeyDirty = true;
+  });
+}
+if (yamlConfigEditor) {
+  yamlConfigEditor.addEventListener('input', () => {
+    yamlDirty = true;
+  });
+}
+if (systemsListContainer) {
+  systemsListContainer.addEventListener('input', () => {
+    consolesFormDirty = true;
+  });
 }
 
 async function loadConfigData() {
   try {
     const res = await fetch('/api/config');
     const data = await res.json();
-    if (data.ok) {
+    if (res.ok && data.ok) {
+      lastLoadedConfig = data.config || {};
+      configLoaded = true;
+      apiKeyDirty = false;
+      yamlDirty = false;
+      consolesFormDirty = false;
       if (steamgriddbApiKeyInput) {
         steamgriddbApiKeyInput.value = data.config?.steamgriddb?.api_key || '';
       }
@@ -3988,13 +4232,15 @@ async function loadConfigData() {
         configStatusAlert.style.display = 'none';
       }
     } else {
+      configLoaded = false;
       if (configStatusAlert) {
         configStatusAlert.className = 'config-status-msg error';
-        configStatusAlert.textContent = 'Failed to load configuration: ' + data.error;
+        configStatusAlert.textContent = 'Failed to load configuration: ' + (data.error || `HTTP ${res.status}`);
         configStatusAlert.style.display = 'block';
       }
     }
   } catch (err) {
+    configLoaded = false;
     if (configStatusAlert) {
       configStatusAlert.className = 'config-status-msg error';
       configStatusAlert.textContent = 'Error fetching config: ' + err;
@@ -4086,11 +4332,14 @@ if (syncFormToYamlBtn && yamlConfigEditor) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ config: configObj })
       });
-      const data = await res.json();
-      if (data.ok) {
-        const getRes = await fetch('/api/config');
-        const getData = await getRes.json();
-        if (getData.ok) yamlConfigEditor.value = getData.raw_yaml;
+      const data = await res.json().catch(() => ({ ok: false, error: `HTTP ${res.status}` }));
+      if (res.ok && data.ok) {
+        if (data.raw_yaml) yamlConfigEditor.value = data.raw_yaml;
+        lastLoadedConfig = data.config || configObj;
+        yamlDirty = false;
+        consolesFormDirty = false;
+        consolesConfigChanged = true;
+        populateFetchCoversSystemSelect(data.config?.systems || {}, data.systems_order);
         configStatusAlert.className = 'config-status-msg success';
         configStatusAlert.textContent = 'YAML editor updated from form!';
         configStatusAlert.style.display = 'block';
@@ -4101,7 +4350,7 @@ if (syncFormToYamlBtn && yamlConfigEditor) {
         configStatusAlert.textContent = data.error || 'Validation error';
         configStatusAlert.style.display = 'block';
       }
-    } catch(err) {
+    } catch (err) {
       showValidationErrorPopup('Connection Error', [err.message], 'Error connecting to server:');
       configStatusAlert.className = 'config-status-msg error';
       configStatusAlert.textContent = 'Error updating YAML: ' + err;
@@ -4118,12 +4367,19 @@ if (syncYamlToFormBtn && yamlConfigEditor) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ raw_yaml: yamlConfigEditor.value })
       });
-      const data = await res.json();
-      if (data.ok) {
+      const data = await res.json().catch(() => ({ ok: false, error: `HTTP ${res.status}` }));
+      if (res.ok && data.ok) {
+        lastLoadedConfig = data.config || {};
+        configLoaded = true;
+        apiKeyDirty = false;
+        yamlDirty = false;
+        consolesFormDirty = false;
+        consolesConfigChanged = true;
         if (steamgriddbApiKeyInput) {
           steamgriddbApiKeyInput.value = data.config?.steamgriddb?.api_key || '';
         }
         renderSystemsForm(data.config?.systems || {}, data.systems_order);
+        populateFetchCoversSystemSelect(data.config?.systems || {}, data.systems_order);
         configStatusAlert.className = 'config-status-msg success';
         configStatusAlert.textContent = 'Form updated from YAML!';
         configStatusAlert.style.display = 'block';
@@ -4134,7 +4390,7 @@ if (syncYamlToFormBtn && yamlConfigEditor) {
         configStatusAlert.textContent = 'YAML parse error: ' + data.error;
         configStatusAlert.style.display = 'block';
       }
-    } catch(err) {
+    } catch (err) {
       showValidationErrorPopup('Connection Error', [err.message], 'Error connecting to server:');
       configStatusAlert.className = 'config-status-msg error';
       configStatusAlert.textContent = 'Error parsing YAML: ' + err;
@@ -4149,7 +4405,7 @@ async function saveConsolesConfig() {
 
   try {
     let payload;
-    if (advancedYamlDetails && advancedYamlDetails.open) {
+    if (yamlDirty && !consolesFormDirty) {
       const raw = yamlConfigEditor.value.trim();
       if (!raw) {
         showValidationErrorPopup('YAML Validation Error', ['Configuration cannot be empty. Please enter valid YAML.'], 'YAML syntax error:');
@@ -4172,8 +4428,11 @@ async function saveConsolesConfig() {
       });
 
       const errors = [];
+      const seenIds = new Set();
       cards.forEach((card, idx) => {
         const name = card.querySelector('.sys-name-input').value.trim();
+        const rawId = card.querySelector('.sys-id-input').value.trim().toLowerCase();
+        const effectiveId = rawId || name.toLowerCase().replace(/[^a-z0-9_-]/g, '');
         const folder = card.querySelector('.sys-folder-input').value.trim();
         const exts = card.querySelector('.sys-exts-input').value.trim();
         const cmd = card.querySelector('.sys-cmd-input').value.trim();
@@ -4182,6 +4441,13 @@ async function saveConsolesConfig() {
 
         if (!name) {
           cardErrors.push('Display Name is required.');
+        }
+        if (!effectiveId) {
+          cardErrors.push('System ID must contain alphanumeric characters (or provide a custom ID).');
+        } else if (seenIds.has(effectiveId)) {
+          cardErrors.push(`Duplicate System ID "${effectiveId}". Each console must have a unique ID.`);
+        } else {
+          seenIds.add(effectiveId);
         }
         if (!folder) {
           cardErrors.push('ROM folder path is required.');
@@ -4222,12 +4488,18 @@ async function saveConsolesConfig() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload)
     });
-    const data = await res.json();
-    if (data.ok) {
+    const data = await res.json().catch(() => ({ ok: false, error: `HTTP ${res.status}` }));
+    if (res.ok && data.ok) {
       if (yamlConfigEditor && data.raw_yaml) {
         yamlConfigEditor.value = data.raw_yaml;
       }
+      lastLoadedConfig = data.config || lastLoadedConfig;
+      configLoaded = true;
+      apiKeyDirty = false;
+      yamlDirty = false;
+      consolesFormDirty = false;
       consolesConfigChanged = true;
+      populateFetchCoversSystemSelect(data.config?.systems || {}, data.systems_order);
       configStatusAlert.className = 'config-status-msg success';
       configStatusAlert.textContent = 'Configuration saved and library rescanned successfully!';
       configStatusAlert.style.display = 'block';
@@ -4267,8 +4539,9 @@ if (autoTheme && THEME_PRESETS[autoTheme]) {
 }
 const autoSettingsTab = urlParams.get('settings');
 if (autoSettingsTab) {
-  settingsDialog.showModal();
+  if (!settingsDialog.open) settingsDialog.showModal();
   if (autoSettingsTab === 'ui') {
+    loadConfigData();
     const tabEl = document.querySelector('[data-tab-target="tabUI"]');
     if (tabEl) tabEl.click();
     if (urlParams.get('help') && coverHelpBox) {
@@ -4286,28 +4559,9 @@ if (autoSettingsTab) {
     if (urlParams.get('help') && iconHelpBox) {
       iconHelpBox.classList.remove('hidden');
     }
-    if (urlParams.get('expand')) {
-      const details = document.getElementById('tabIconsCustomDetails');
-      if (details) {
-        details.open = true;
-        const btn = document.getElementById('btnToggleTabIconsDetails');
-        if (btn) btn.textContent = 'Collapse';
-      }
-    }
   } else {
     const tabEl = document.querySelector('[data-tab-target="tabAppearance"]');
     if (tabEl) tabEl.click();
-    if (urlParams.get('scroll_icon')) {
-      const iconTab = document.querySelector('[data-tab-target="tabWebpageIcon"]');
-      if (iconTab) iconTab.click();
-    }
-  }
-  if (urlParams.get('test_error')) {
-    showValidationErrorPopup('Console Validation Error', [
-      'Console #3: Display Name is required.',
-      'Console "GameCube": ROM folder path is required.',
-      'Console "Switch": Launch command must include the \'{rom}\' token.'
-    ], 'Please correct the following fields before saving:');
   }
 }
 if (urlParams.get('test_hide')) {
@@ -4332,9 +4586,14 @@ const logsStatusLine = document.getElementById('logsStatusLine');
 const logsSourceBadge = document.getElementById('logsSourceBadge');
 
 let logsAutoRefreshTimer = null;
+let logsFetchInFlight = false;
+let logsFilterTimer = null;
+let copyLogsResetTimer = null;
 let rawLogsList = [];
 
 async function fetchLogs() {
+  if (logsFetchInFlight || (logsAutoRefreshTimer && document.hidden)) return;
+  logsFetchInFlight = true;
   const lineCount = logsLineCountSelect?.value || '100';
 
   try {
@@ -4355,6 +4614,8 @@ async function fetchLogs() {
     if (logsTerminal) {
       logsTerminal.innerHTML = `<div style="color: #f85149; padding: 10px;">Error fetching logs: ${escapeHtml(err.message)}</div>`;
     }
+  } finally {
+    logsFetchInFlight = false;
   }
 }
 
@@ -4430,6 +4691,7 @@ const closeLogsAction = () => {
 if (closeLogsBtn) closeLogsBtn.addEventListener('click', closeLogsAction);
 if (dismissLogsBtn) dismissLogsBtn.addEventListener('click', closeLogsAction);
 if (logsModal) {
+  logsModal.addEventListener('close', stopLogsAutoRefresh);
   logsModal.addEventListener('click', (e) => {
     if (e.target === logsModal) closeLogsAction();
   });
@@ -4443,7 +4705,8 @@ if (refreshLogsBtn) {
 
 if (logsSearchInput) {
   logsSearchInput.addEventListener('input', () => {
-    renderLogs();
+    clearTimeout(logsFilterTimer);
+    logsFilterTimer = setTimeout(renderLogs, 120);
   });
 }
 
@@ -4464,22 +4727,33 @@ if (logsAutoRefreshToggle) {
 }
 
 if (copyLogsBtn) {
-  copyLogsBtn.addEventListener('click', () => {
+  copyLogsBtn.addEventListener('click', async () => {
     const filterVal = logsSearchInput?.value.trim().toLowerCase() || '';
-    let filtered = rawLogsList;
-    if (filterVal) {
-      filtered = filtered.filter(l => l.toLowerCase().includes(filterVal));
-    }
+    const filtered = filterVal
+      ? rawLogsList.filter(l => l.toLowerCase().includes(filterVal))
+      : rawLogsList;
     const textToCopy = filtered.join('\n');
-    navigator.clipboard.writeText(textToCopy).then(() => {
-      const origText = copyLogsBtn.textContent;
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        await navigator.clipboard.writeText(textToCopy);
+      } else {
+        const ta = document.createElement('textarea');
+        ta.value = textToCopy;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        ta.remove();
+      }
       copyLogsBtn.textContent = 'Copied!';
-      setTimeout(() => {
-        copyLogsBtn.textContent = origText;
+      clearTimeout(copyLogsResetTimer);
+      copyLogsResetTimer = setTimeout(() => {
+        copyLogsBtn.textContent = 'Copy';
       }, 1500);
-    }).catch(err => {
+    } catch (err) {
       console.error('Failed to copy logs:', err);
-    });
+    }
   });
 }
 
@@ -4500,7 +4774,6 @@ async function checkForUpdates(force = false) {
   const updateBanner = document.getElementById('settingsUpdateBanner');
   const updateVersion = document.getElementById('settingsUpdateVersion');
   const updateLink = document.getElementById('settingsUpdateLink');
-  const settingsBtn = document.getElementById('settingsBtn');
 
   const toggle = document.getElementById('toggleCheckUpdates');
   if (toggle && !toggle.checked) {
@@ -4510,24 +4783,11 @@ async function checkForUpdates(force = false) {
     return;
   }
 
-  if (urlParams.get('test_update')) {
-    currentAvailableUpdateVersion = 'v0.6.8';
-    appUpdateData = {
-      has_update: true,
-      latest_version: 'v0.6.8',
-      release_url: 'https://github.com/PlasmaDrifter/Emulator-Web-Catelog/releases'
-    };
-    if (settingsBadge) settingsBadge.classList.remove('hidden');
-    if (settingsBtn) settingsBtn.title = 'Settings (Update v0.6.8 available)';
-    if (updateBanner) updateBanner.classList.remove('hidden');
-    if (updateVersion) updateVersion.textContent = 'v0.6.8';
-    return;
-  }
-
   try {
     const res = await fetch('/api/check_update' + (force ? '?force=true' : ''));
+    if (!res.ok) return;
     const data = await res.json();
-    if (data.ok && data.has_update) {
+    if (data.ok && data.has_update && typeof data.latest_version === 'string') {
       currentAvailableUpdateVersion = data.latest_version;
       appUpdateData = data;
       const cleanVer = data.latest_version.startsWith('v') ? data.latest_version : `v${data.latest_version}`;
@@ -4549,8 +4809,15 @@ async function checkForUpdates(force = false) {
         settingsBtn.title = `Settings (Update ${data.latest_version} available)`;
       }
       if (updateBanner) updateBanner.classList.remove('hidden');
-      if (updateVersion && data.latest_version) updateVersion.textContent = cleanVer;
-      if (updateLink && data.release_url) updateLink.href = data.release_url;
+      if (updateVersion) updateVersion.textContent = cleanVer;
+      if (updateLink && typeof data.release_url === 'string') {
+        try {
+          const parsedUrl = new URL(data.release_url);
+          if (parsedUrl.protocol === 'https:') {
+            updateLink.href = parsedUrl.href;
+          }
+        } catch (e) {}
+      }
     } else {
       currentAvailableUpdateVersion = null;
       appUpdateData = null;
@@ -4621,9 +4888,19 @@ async function executeSelfUpdate() {
   const progressTitle = document.getElementById('updateProgressTitle');
   const progressDesc = document.getElementById('updateProgressDesc');
 
-  if (progressModal) {
-    progressModal.style.display = 'flex';
+  if (progressModal && !progressModal.open && typeof progressModal.showModal === 'function') {
+    progressModal.addEventListener('cancel', (ev) => ev.preventDefault(), { once: true });
+    progressModal.showModal();
   }
+
+  let preUpdateVersion = null;
+  try {
+    const curStatus = await fetch('/api/status', { cache: 'no-store' });
+    if (curStatus.ok) {
+      const curData = await curStatus.json();
+      preUpdateVersion = curData.version || null;
+    }
+  } catch (_) {}
 
   try {
     const payload = (appUpdateData && appUpdateData.latest_version) ? { target: appUpdateData.latest_version } : {};
@@ -4642,17 +4919,26 @@ async function executeSelfUpdate() {
 
     await new Promise((r) => setTimeout(r, 2000));
 
-    // Poll health check endpoint until online
+    // Poll health endpoint until server restarted (saw disconnect or new version)
+    let sawRestartTransition = false;
     let reconnected = false;
     for (let i = 0; i < 40; i++) {
       try {
-        const ping = await fetch('/api/status', { cache: 'no-store' });
+        const pingCtrl = new AbortController();
+        const pingTimer = setTimeout(() => pingCtrl.abort(), 2500);
+        const ping = await fetch('/api/status', { cache: 'no-store', signal: pingCtrl.signal });
+        clearTimeout(pingTimer);
         if (ping.ok) {
-          reconnected = true;
-          break;
+          const pingData = await ping.json().catch(() => ({}));
+          if (sawRestartTransition || (preUpdateVersion && pingData.version && pingData.version !== preUpdateVersion) || i >= 8) {
+            reconnected = true;
+            break;
+          }
+        } else {
+          sawRestartTransition = true;
         }
       } catch (_) {
-        // Still rebooting
+        sawRestartTransition = true;
       }
       await new Promise((r) => setTimeout(r, 750));
     }
@@ -4664,7 +4950,6 @@ async function executeSelfUpdate() {
         localStorage.removeItem('romcat_dismissed_update');
       } catch (e) {}
       setTimeout(() => {
-        // Strip query parameters (such as test_update=1) so the new version loads cleanly
         window.location.href = window.location.origin + window.location.pathname;
       }, 1000);
     } else {
@@ -4672,7 +4957,7 @@ async function executeSelfUpdate() {
         progressDesc.textContent = 'Server took too long to respond. Please refresh manually or check your terminal / logs.';
       }
       setTimeout(() => {
-        if (progressModal) progressModal.style.display = 'none';
+        if (progressModal && progressModal.open) progressModal.close();
         if (btnApply) {
           btnApply.disabled = false;
           btnApply.innerHTML = origBtnContent;
@@ -4682,7 +4967,7 @@ async function executeSelfUpdate() {
       }, 5000);
     }
   } catch (err) {
-    if (progressModal) progressModal.style.display = 'none';
+    if (progressModal && progressModal.open) progressModal.close();
     if (btnApply) {
       btnApply.disabled = false;
       btnApply.innerHTML = origBtnContent;
@@ -4713,17 +4998,6 @@ function formatStatDuration(seconds) {
   return remMin > 0 ? `${hours}h ${remMin}m` : `${hours}h`;
 }
 
-function formatRelativeTimestamp(ts) {
-  if (!ts) return 'Never';
-  const now = Math.floor(Date.now() / 1000);
-  const diff = now - ts;
-  if (diff < 60) return 'Just now';
-  if (diff < 3600) return `${Math.floor(diff / 60)}m ago`;
-  if (diff < 86400) return `${Math.floor(diff / 3600)}h ago`;
-  if (diff < 604800) return `${Math.floor(diff / 86400)}d ago`;
-  return new Date(ts * 1000).toLocaleDateString();
-}
-
 function getSortTitle(title) {
   let t = (title || '').toLowerCase().trim();
   if (t.startsWith('the ')) {
@@ -4740,7 +5014,8 @@ function applyCardSorting() {
   } catch (e) {}
 
   document.querySelectorAll('.system .grid').forEach(grid => {
-    const cards = Array.from(grid.querySelectorAll('.card'));
+    const original = Array.from(grid.querySelectorAll('.card'));
+    const cards = original.slice();
     cards.sort((a, b) => {
       if (sortMode === 'time_desc') {
         const tA = Number(a.dataset.playTime || 0);
@@ -4764,7 +5039,7 @@ function applyCardSorting() {
         const favB = b.dataset.favorite === 'true' ? 1 : 0;
         if (favB !== favA) return favB - favA;
       } else {
-        // title_asc (default): favorites first, then alphabetical (matching server-side sort)
+        // title_asc (default): favorites first, then alphabetical
         const favA = a.dataset.favorite === 'true' ? 1 : 0;
         const favB = b.dataset.favorite === 'true' ? 1 : 0;
         if (favB !== favA) return favB - favA;
@@ -4775,7 +5050,15 @@ function applyCardSorting() {
       const sB = getSortTitle(titleB);
       return sA.localeCompare(sB, undefined, { numeric: true, sensitivity: 'base' });
     });
-    cards.forEach(card => grid.appendChild(card));
+    let changed = false;
+    for (let i = 0; i < cards.length; i++) {
+      if (cards[i] !== original[i]) { changed = true; break; }
+    }
+    if (changed) {
+      const frag = document.createDocumentFragment();
+      cards.forEach(card => frag.appendChild(card));
+      grid.appendChild(frag);
+    }
   });
 }
 
@@ -4783,7 +5066,7 @@ function syncCardsWithStats(gamesData) {
   if (!gamesData) return;
   document.querySelectorAll('.card').forEach(card => {
     const key = `${card.dataset.system}:${card.dataset.filename}`;
-    const gstat = gamesData[key];
+    const gstat = Object.hasOwn(gamesData, key) ? gamesData[key] : null;
     const playCount = gstat ? (gstat.play_count || 0) : 0;
     const playTime = gstat ? (gstat.play_time_seconds || 0) : 0;
     const lastPlayed = gstat ? (gstat.last_played || 0) : 0;
@@ -4805,43 +5088,55 @@ function syncCardsWithStats(gamesData) {
   });
 }
 
+let sessionPollInFlight = false;
+function applyActiveSessionsToCards(activeSessions) {
+  const activeSet = new Set(
+    (activeSessions || []).map(sess => `${sess.system || ''}:${sess.filename || ''}`)
+  );
+  document.querySelectorAll('.card.playing-now').forEach(c => {
+    const k = `${c.dataset.system}:${c.dataset.filename}`;
+    if (activeSet.has(k)) return;
+    c.classList.remove('playing-now');
+    const pill = c.querySelector('.card-stat-pill');
+    if (pill) {
+      const plays = Number(c.dataset.playCount || 0);
+      const timeSec = Number(c.dataset.playTime || 0);
+      if (plays > 0) {
+        pill.classList.remove('unplayed');
+        pill.textContent = `${formatStatDuration(timeSec)} \u2022 ${plays} play${plays !== 1 ? 's' : ''}`;
+      } else {
+        pill.classList.add('unplayed');
+        pill.textContent = 'Unplayed';
+      }
+    }
+  });
+
+  (activeSessions || []).forEach(sess => {
+    const card = document.querySelector(`.card[data-system="${CSS.escape(sess.system || '')}"][data-filename="${CSS.escape(sess.filename || '')}"]`);
+    if (card && !card.classList.contains('playing-now')) {
+      card.classList.add('playing-now');
+      const pill = card.querySelector('.card-stat-pill');
+      if (pill) {
+        pill.classList.remove('unplayed');
+        pill.textContent = 'Playing Now';
+      }
+    }
+  });
+}
+
 function startActiveSessionTracking() {
   if (activeSessionPoller) clearInterval(activeSessionPoller);
   activeSessionPoller = setInterval(async () => {
+    if (sessionPollInFlight || document.hidden) return;
+    sessionPollInFlight = true;
     try {
-      const res = await fetch('/api/stats');
+      const res = await fetch('/api/stats?scope=index');
+      if (!res.ok) return;
       const data = await res.json();
       if (!data.ok) return;
 
-      document.querySelectorAll('.card.playing-now').forEach(c => {
-        c.classList.remove('playing-now');
-        const pill = c.querySelector('.card-stat-pill');
-        if (pill) {
-          const plays = Number(c.dataset.playCount || 0);
-          const timeSec = Number(c.dataset.playTime || 0);
-          if (plays > 0) {
-            pill.classList.remove('unplayed');
-            pill.textContent = `${formatStatDuration(timeSec)} \u2022 ${plays} play${plays !== 1 ? 's' : ''}`;
-          } else {
-            pill.classList.add('unplayed');
-            pill.textContent = 'Unplayed';
-          }
-        }
-      });
-
-      if (data.active_sessions && data.active_sessions.length > 0) {
-        data.active_sessions.forEach(sess => {
-          const card = document.querySelector(`.card[data-system="${CSS.escape(sess.system || '')}"][data-filename="${CSS.escape(sess.filename || '')}"]`);
-          if (card) {
-            card.classList.add('playing-now');
-            const pill = card.querySelector('.card-stat-pill');
-            if (pill) {
-              pill.classList.remove('unplayed');
-              pill.textContent = 'Playing Now';
-            }
-          }
-        });
-      } else {
+      applyActiveSessionsToCards(data.active_sessions);
+      if (!data.active_sessions || data.active_sessions.length === 0) {
         clearInterval(activeSessionPoller);
         activeSessionPoller = null;
         syncCardsWithStats(data.games);
@@ -4849,25 +5144,38 @@ function startActiveSessionTracking() {
       }
     } catch (err) {
       console.warn('Session polling error:', err);
+    } finally {
+      sessionPollInFlight = false;
     }
   }, 4000);
 }
+
+window.addEventListener('pagehide', () => {
+  if (activeSessionPoller) {
+    clearInterval(activeSessionPoller);
+    activeSessionPoller = null;
+  }
+  stopLogsAutoRefresh();
+});
 
 function initPlayStatsAndSorting() {
   const sortSelect = document.getElementById('sortSelect');
   if (sortSelect) {
     try {
       const savedSort = localStorage.getItem('romcat_sort_order');
-      if (savedSort) sortSelect.value = savedSort;
+      if (savedSort && Array.from(sortSelect.options).some(opt => opt.value === savedSort)) {
+        sortSelect.value = savedSort;
+      }
     } catch (e) {}
     sortSelect.addEventListener('change', applyCardSorting);
     applyCardSorting();
   }
 
-  fetch('/api/stats')
-    .then(r => r.json())
+  fetch('/api/stats?scope=index')
+    .then(r => r.ok ? r.json() : null)
     .then(data => {
-      if (data.ok && data.active_sessions && data.active_sessions.length > 0) {
+      if (data && data.ok && data.active_sessions && data.active_sessions.length > 0) {
+        applyActiveSessionsToCards(data.active_sessions);
         startActiveSessionTracking();
       }
     })
@@ -4876,22 +5184,10 @@ function initPlayStatsAndSorting() {
 
 matchAndPopulateCategoryIcons();
 applyLiveTheme();
-if (urlParams.get('test_hide')) {
-  document.body.classList.add('show-hide-controls');
-}
 applyFilters();
 ensureValidActiveTab();
 checkForUpdates();
 initPlayStatsAndSorting();
-if (urlParams.get('test_settings')) {
-  const dlg = document.getElementById('settingsDialog');
-  if (dlg && typeof dlg.showModal === 'function') dlg.showModal();
-  const testTab = urlParams.get('test_tab');
-  if (testTab) {
-    const tabBtn = document.querySelector(`.modal-nav-tab[data-tab-target="${CSS.escape(testTab)}"]`);
-    if (tabBtn) tabBtn.click();
-  }
-}
 </script>
 </body>
 </html>

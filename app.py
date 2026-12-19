@@ -4,34 +4,44 @@ romcat - a tiny self-hosted ROM catalog that launches games in your real,
 native emulators (not in-browser emulation). Runs on the same machine as
 your emulators; browser is just the remote control.
 """
-import os
-import sys
-import re
-import time
+import copy
 import io
+import logging
+import os
+import re
 import secrets
+import shlex
+import shutil
+import subprocess
+import sys
 import tarfile
 import tempfile
 import threading
-import ujson as json  # <-- This tells Python to use the ultra-fast parser everywhere
-import shlex
-import subprocess
-import yaml
-import requests
+import time
 import urllib.parse
-import shutil
-import logging
-import defusedxml.ElementTree as ET
-from defusedxml import DefusedXmlException
+import xml.etree.ElementTree as StdET
+import zipfile
 from collections import deque
 from datetime import datetime, timedelta
 from pathlib import Path
-from flask import Flask, render_template, jsonify, request, send_from_directory, g
-from werkzeug.utils import secure_filename
-from werkzeug.security import safe_join
-from PIL import Image
 
-__version__ = "0.8.4"
+import defusedxml.ElementTree as ET
+import requests
+import ujson as json  # <-- This tells Python to use the ultra-fast parser everywhere
+import yaml
+from defusedxml import DefusedXmlException
+from flask import Flask, g, jsonify, render_template, request, send_from_directory
+from PIL import Image
+from werkzeug.security import safe_join
+from werkzeug.utils import secure_filename
+
+# Preserve canonical SVG/XLink namespace prefixes when re-serializing sanitized SVGs
+StdET.register_namespace("", "http://www.w3.org/2000/svg")
+StdET.register_namespace("xlink", "http://www.w3.org/1999/xlink")
+# Cap decoded image size to mitigate decompression bombs on cover/icon uploads
+Image.MAX_IMAGE_PIXELS = 25_000_000
+
+__version__ = "0.8.5"
 
 MAX_LOG_ENTRIES = 250
 LOG_BUFFER = deque(maxlen=MAX_LOG_ENTRIES)
@@ -81,9 +91,13 @@ ACTIVE_SESSIONS = {}
 ACTIVE_SESSIONS_LOCK = threading.RLock()
 LAUNCH_LOCK = threading.Lock()
 RECENT_LAUNCHES = {}
+IN_FLIGHT_LAUNCHES = set()
 LAUNCH_DEBOUNCE_SECONDS = 3.0
+UPDATE_LOCK = threading.RLock()
+_batch_cover_lock = threading.Lock()
 UPDATE_CACHE_PATH = BASE_DIR / "update_cache.json"
 UPDATE_CHECK_INTERVAL_SECONDS = 3600  # 1 hour
+_journal_clear_since = None
 COVERS_DIR.mkdir(parents=True, exist_ok=True)
 
 DEFAULT_SETTINGS = {
@@ -142,6 +156,23 @@ app.config["MAX_CONTENT_LENGTH"] = 10 * 1024 * 1024
 app.config["MAX_FORM_MEMORY_SIZE"] = 1024 * 1024
 app.config["MAX_FORM_PARTS"] = 64
 
+
+def _compute_style_version() -> str:
+    css_path = Path(static_dir) / "css" / "style.css"
+    try:
+        return f"{__version__}-{css_path.stat().st_mtime_ns}"
+    except OSError:
+        return __version__
+
+
+STYLE_VERSION = _compute_style_version()
+
+
+@app.context_processor
+def inject_asset_versions():
+    return {"style_version": STYLE_VERSION}
+
+
 # Global memory cache for library metadata
 _library_cache = None
 
@@ -149,7 +180,36 @@ _HEX_COLOR_RE = re.compile(r"^#(?:[0-9A-Fa-f]{3}|[0-9A-Fa-f]{6})$")
 _SAFE_FONT_FAMILY_RE = re.compile(r"^[A-Za-z0-9 ,\-_\"']{0,60}$")
 _SAFE_FONT_SIZE_RE = re.compile(r"^\d{1,3}px$")
 _SAFE_TAG_RE = re.compile(r"^v?\d+\.\d+\.\d+(?:[-+][A-Za-z0-9._-]+)?$")
-_SVG_UNSAFE_TAGS = {"script", "foreignobject", "iframe", "object", "embed", "audio", "video", "animate", "set"}
+_SVG_UNSAFE_TAGS = {
+    "script", "foreignobject", "iframe", "object", "embed",
+    "audio", "video", "animate", "animatetransform", "animatemotion", "set",
+}
+_SVG_CTRL_WS_RE = re.compile(r"[\s\x00-\x1f]+")
+
+
+def _atomic_write_bytes(target_path: Path, content: bytes):
+    """Write bytes atomically via a same-directory temporary file and os.replace."""
+    target_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="wb",
+            dir=str(target_path.parent),
+            prefix=f".{target_path.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as f:
+            tmp_path = Path(f.name)
+            f.write(content)
+            f.flush()
+        os.replace(str(tmp_path), str(target_path))
+    except Exception:
+        if tmp_path is not None:
+            try:
+                tmp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+        raise
 
 
 def _atomic_write_text(target_path: Path, content: str):
@@ -215,7 +275,7 @@ def _sanitize_theme_dict(raw_theme: dict, fallback_theme: dict | None = None) ->
 
 
 def _sanitize_icon_url(url) -> str | None:
-    """Allow safe local /static/... paths or http(s) URLs; reject scriptable schemes."""
+    """Allow safe local /static/... paths or https:// URLs; reject scriptable schemes."""
     if not isinstance(url, str):
         return None
     s = url.strip()
@@ -223,12 +283,15 @@ def _sanitize_icon_url(url) -> str | None:
         return None
     if any(ch in s for ch in ('"', "'", "<", ">", "\\", "\n", "\r", "\0")):
         return None
+    unquoted = urllib.parse.unquote(s)
+    if any(ch in unquoted for ch in ('"', "'", "<", ">", "\\", "\n", "\r", "\0")):
+        return None
     if s.startswith("/static/"):
-        if ".." in s.split("/"):
+        if ".." in s.split("/") or ".." in unquoted.split("/"):
             return None
         return s
     parsed = urllib.parse.urlparse(s)
-    if parsed.scheme in ("http", "https") and parsed.netloc:
+    if parsed.scheme == "https" and parsed.netloc:
         return s
     return None
 
@@ -258,12 +321,11 @@ def _sanitize_svg_bytes(raw_bytes: bytes) -> bytes | None:
                 _clean_elem(child)
         for attr in list(elem.attrib.keys()):
             attr_local = attr.rsplit("}", 1)[-1].lower()
-            val = elem.attrib.get(attr, "").strip()
+            val_norm = _SVG_CTRL_WS_RE.sub("", elem.attrib.get(attr, "")).lower()
             if attr_local.startswith("on"):
                 del elem.attrib[attr]
-            elif attr_local in ("href", "src"):
-                if re.match(r"^(javascript|vbscript|data):", val, flags=re.IGNORECASE):
-                    del elem.attrib[attr]
+            elif attr_local in ("href", "src") and val_norm.startswith(("javascript:", "vbscript:", "data:")):
+                del elem.attrib[attr]
 
     _clean_elem(root)
     return ET.tostring(root, encoding="utf-8", xml_declaration=False)
@@ -358,7 +420,7 @@ def get_contrast_color(hex_color: str) -> str:
 
 
 _settings_cache = None
-_settings_mtime = 0.0
+_settings_mtime_ns = 0
 
 
 def _build_default_settings() -> dict:
@@ -366,7 +428,7 @@ def _build_default_settings() -> dict:
         "title": DEFAULT_SETTINGS["title"],
         "icon": DEFAULT_SETTINGS["icon"],
         "theme": dict(DEFAULT_SETTINGS["theme"]),
-        "custom_themes": dict(DEFAULT_SETTINGS["custom_themes"]),
+        "custom_themes": copy.deepcopy(DEFAULT_SETTINGS["custom_themes"]),
         "tab_icons": dict(DEFAULT_SETTINGS["tab_icons"]),
         "visibility": dict(DEFAULT_SETTINGS["visibility"]),
     }
@@ -375,14 +437,14 @@ def _build_default_settings() -> dict:
 
 
 def load_settings() -> dict:
-    global _settings_cache, _settings_mtime
+    global _settings_cache, _settings_mtime_ns
     with SETTINGS_LOCK:
         if not SETTINGS_PATH.exists():
             return _build_default_settings()
         try:
-            current_mtime = SETTINGS_PATH.stat().st_mtime
-            if _settings_cache is not None and current_mtime == _settings_mtime:
-                return _settings_cache
+            current_mtime_ns = SETTINGS_PATH.stat().st_mtime_ns
+            if _settings_cache is not None and current_mtime_ns == _settings_mtime_ns:
+                return copy.deepcopy(_settings_cache)
             data = json.loads(SETTINGS_PATH.read_text(encoding="utf-8"))
             settings = _build_default_settings()
             if isinstance(data, dict):
@@ -412,20 +474,21 @@ def load_settings() -> dict:
                             settings["visibility"][vk] = bool(vv)
             settings["theme"]["accent_contrast"] = get_contrast_color(settings["theme"].get("accent_color", "#88c0d0"))
             _settings_cache = settings
-            _settings_mtime = current_mtime
-            return settings
+            _settings_mtime_ns = current_mtime_ns
+            return copy.deepcopy(settings)
         except Exception:
             return _build_default_settings()
 
 
 def save_settings(settings: dict):
-    global _settings_cache, _settings_mtime
+    global _settings_cache, _settings_mtime_ns
     with SETTINGS_LOCK:
-        _atomic_write_text(SETTINGS_PATH, json.dumps(settings, indent=2))
-        _settings_cache = settings
+        snapshot = copy.deepcopy(settings)
+        _atomic_write_text(SETTINGS_PATH, json.dumps(snapshot, indent=2))
+        _settings_cache = snapshot
         try:
-            _settings_mtime = SETTINGS_PATH.stat().st_mtime
-        except Exception:
+            _settings_mtime_ns = SETTINGS_PATH.stat().st_mtime_ns
+        except OSError:
             pass
 
 
@@ -473,36 +536,58 @@ def format_duration(seconds: int) -> str:
     return f"{hours}h {rem_minutes}m"
 
 
+_stats_cache = None
+_stats_mtime_ns = 0
+
+
+def _empty_stats() -> dict:
+    return {
+        "version": 1,
+        "summary": {
+            "total_play_time_seconds": 0,
+            "total_sessions": 0,
+            "last_played": 0,
+        },
+        "systems": {},
+        "games": {},
+        "recent_sessions": [],
+        "daily_activity": {},
+    }
+
+
 def load_stats() -> dict:
-    """Load play statistics from stats.json, initializing default schema if absent."""
+    """Load play statistics from stats.json with mtime-based caching."""
+    global _stats_cache, _stats_mtime_ns
     with STATS_LOCK:
         if STATS_PATH.exists():
             try:
-                return json.loads(STATS_PATH.read_text(encoding="utf-8"))
+                current_mtime_ns = STATS_PATH.stat().st_mtime_ns
+                if _stats_cache is not None and current_mtime_ns == _stats_mtime_ns:
+                    return copy.deepcopy(_stats_cache)
+                loaded = json.loads(STATS_PATH.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict):
+                    _stats_cache = loaded
+                    _stats_mtime_ns = current_mtime_ns
+                    return copy.deepcopy(loaded)
             except Exception as e:
                 logging.error(f"Error reading stats.json: {e}")
-        return {
-            "version": 1,
-            "summary": {
-                "total_play_time_seconds": 0,
-                "total_sessions": 0,
-                "last_played": 0
-            },
-            "systems": {},
-            "games": {},
-            "recent_sessions": [],
-            "daily_activity": {}
-        }
+        return _empty_stats()
 
 
 def save_stats(stats_data: dict):
-    """Atomically save play statistics to disk."""
-    try:
-        temp_file = STATS_PATH.with_suffix(".tmp")
-        temp_file.write_text(json.dumps(stats_data, indent=2), encoding="utf-8")
-        temp_file.replace(STATS_PATH)
-    except Exception as e:
-        logging.error(f"Error saving stats.json: {e}")
+    """Atomically save play statistics to disk under STATS_LOCK."""
+    global _stats_cache, _stats_mtime_ns
+    with STATS_LOCK:
+        try:
+            snapshot = copy.deepcopy(stats_data)
+            _atomic_write_text(STATS_PATH, json.dumps(snapshot, indent=2))
+            _stats_cache = snapshot
+            try:
+                _stats_mtime_ns = STATS_PATH.stat().st_mtime_ns
+            except OSError:
+                pass
+        except Exception as e:
+            logging.error(f"Error saving stats.json: {e}")
 
 
 def record_play_session(system: str, filename: str, title: str, start_time: int, duration_seconds: int):
@@ -601,9 +686,13 @@ def _monitor_play_session(session_id: str, proc, system: str, filename: str, tit
 
 
 
+def _escape_yaml_single_quoted(val: str) -> str:
+    return "'" + val.replace("'", "''") + "'"
+
+
 def resilient_yaml_load(raw_text: str):
     """Safely parse YAML with fallback handling for unescaped Windows backslashes."""
-    if not raw_text:
+    if not isinstance(raw_text, str) or not raw_text:
         return {}
     try:
         return yaml.safe_load(raw_text) or {}
@@ -612,7 +701,7 @@ def resilient_yaml_load(raw_text: str):
         try:
             fixed = re.sub(
                 r'"([A-Za-z]:\\[^"]+)"',
-                lambda m: repr(m.group(1).replace("\\\\", "\\")),
+                lambda m: _escape_yaml_single_quoted(m.group(1).replace("\\\\", "\\")),
                 raw_text
             )
             return yaml.safe_load(fixed) or {}
@@ -625,11 +714,11 @@ def resilient_yaml_load(raw_text: str):
 
 
 _config_cache = None
-_config_mtime = 0.0
+_config_mtime_ns = 0
 
 
 def load_config() -> dict:
-    global _config_cache, _config_mtime
+    global _config_cache, _config_mtime_ns
     with CONFIG_LOCK:
         if not CONFIG_PATH.exists():
             if CONFIG_EXAMPLE_PATH.exists():
@@ -637,14 +726,14 @@ def load_config() -> dict:
             else:
                 return {"systems": {}, "steamgriddb": {"api_key": ""}}
         try:
-            current_mtime = CONFIG_PATH.stat().st_mtime
-            if _config_cache is not None and current_mtime == _config_mtime:
+            current_mtime_ns = CONFIG_PATH.stat().st_mtime_ns
+            if _config_cache is not None and current_mtime_ns == _config_mtime_ns:
                 return _config_cache
             raw_text = CONFIG_PATH.read_text(encoding="utf-8")
             parsed = resilient_yaml_load(raw_text)
-            if isinstance(parsed, dict) and "systems" in parsed:
+            if isinstance(parsed, dict) and isinstance(parsed.get("systems"), dict):
                 _config_cache = parsed
-                _config_mtime = current_mtime
+                _config_mtime_ns = current_mtime_ns
                 return parsed
             return {"systems": {}, "steamgriddb": {"api_key": ""}}
         except Exception as e:
@@ -699,16 +788,41 @@ def safe_key(system: str, filename: str) -> str:
     return safe or clean_k or "cover"
 
 
-def compress_and_save_image(img_bytes, out_path) -> bool:
-    """Resizes and compresses images to a standard grid size to maximize loading performance."""
+def compress_and_save_image(img_bytes: bytes, out_path: str) -> bool:
+    """Resizes and compresses images to a standard grid size, writing atomically."""
+    out_p = Path(out_path)
+    tmp_path = None
     try:
-        img = Image.open(io.BytesIO(img_bytes))
-        if img.mode in ("RGBA", "P"):
-            img = img.convert("RGB")
+        with Image.open(io.BytesIO(img_bytes)) as raw_img:
+            if raw_img.mode in ("RGBA", "LA", "PA"):
+                rgba = raw_img.convert("RGBA")
+                bg = Image.new("RGB", rgba.size, (20, 22, 26))
+                bg.paste(rgba, mask=rgba.split()[-1])
+                img = bg
+            elif raw_img.mode != "RGB":
+                img = raw_img.convert("RGB")
+            else:
+                img = raw_img.copy()
         img = img.resize((300, 400), Image.Resampling.LANCZOS)
-        img.save(out_path, "JPEG", quality=80, optimize=True)
+        out_p.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(
+            mode="wb",
+            dir=str(out_p.parent),
+            prefix=f".{out_p.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as f:
+            tmp_path = Path(f.name)
+            img.save(f, "JPEG", quality=80, optimize=True)
+            f.flush()
+        os.replace(str(tmp_path), str(out_p))
         return True
     except Exception as e:
+        if tmp_path is not None:
+            try:
+                tmp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
         logging.error(f"Compression error: {e}")
         return False
 
@@ -723,13 +837,32 @@ def scan_library():
     COVERS_DIR.mkdir(parents=True, exist_ok=True)
     existing_covers = {p.name for p in COVERS_DIR.iterdir() if p.is_file()}
 
-    for sys_id, sys_cfg in config.get("systems", {}).items():
+    systems_map = config.get("systems", {})
+    if not isinstance(systems_map, dict):
+        return library
+
+    for sys_id, sys_cfg in systems_map.items():
         if not isinstance(sys_cfg, dict):
             continue
         folders_cfg = sys_cfg.get("folder", [])
-        folders = [folders_cfg] if isinstance(folders_cfg, str) else folders_cfg
+        if isinstance(folders_cfg, str):
+            folders = [folders_cfg]
+        elif isinstance(folders_cfg, (list, tuple)):
+            folders = [f for f in folders_cfg if isinstance(f, str)]
+        else:
+            folders = []
         raw_exts = sys_cfg.get("extensions", [])
-        exts_set = {e.lower() if e.startswith('.') else f".{e.lower()}" for e in raw_exts}
+        if isinstance(raw_exts, (list, tuple, set)):
+            exts_set = {
+                (e.lower() if e.startswith(".") else f".{e.lower()}")
+                for e in raw_exts
+                if isinstance(e, str) and e.strip()
+            }
+        else:
+            exts_set = set()
+        if not exts_set:
+            library[sys_id] = {"name": sys_cfg.get("name") or sys_id, "games": []}
+            continue
         games = []
         seen_paths = set()
 
@@ -750,20 +883,20 @@ def scan_library():
                         continue
                     entry = Path(root) / file
                     try:
-                        resolved_path = str(entry.resolve())
-                    except Exception:
+                        resolved_entry = entry.resolve()
+                        resolved_path = str(resolved_entry)
+                    except OSError:
+                        resolved_entry = entry
                         resolved_path = str(entry)
                     if resolved_path in seen_paths:
                         continue
                     seen_paths.add(resolved_path)
 
                     try:
-                        relative = Path(entry).resolve().relative_to(folder_real)
+                        relative = resolved_entry.relative_to(folder_real)
                         parts = relative.parts
                         is_wiiu = sys_id.lower() == "wiiu"
-                        stem_lower = entry.stem.lower()
-                        if stem_lower.endswith(".nkit"):
-                            stem_lower = stem_lower[:-5]
+                        stem_lower = entry.stem.lower().removesuffix(".nkit")
                         is_generic_name = stem_lower in ("game", "boot", "main")
                         display_name = parts[0] if len(parts) > 1 and (is_wiiu or is_generic_name) else entry.name
                     except Exception:
@@ -797,7 +930,7 @@ def scan_library():
                     })
         games.sort(key=lambda g: (not g["favorite"], get_sort_title(g["title"])))
         library[sys_id] = {
-            "name": sys_cfg.get("name", sys_id),
+            "name": sys_cfg.get("name") or sys_id,
             "games": games,
         }
     return library
@@ -886,38 +1019,39 @@ def api_settings():
         data, err_resp = _get_json_dict()
         if err_resp:
             return err_resp
-        settings = load_settings()
-        if "title" in data and data["title"] is not None:
-            settings["title"] = str(data["title"]).replace("\r", " ").replace("\n", " ").strip()[:80] or DEFAULT_SETTINGS["title"]
-        if "icon" in data and data["icon"] is not None:
-            safe_icon = _sanitize_icon_url(data["icon"])
-            if safe_icon:
-                settings["icon"] = safe_icon
-            elif str(data["icon"]).strip() == "":
-                settings["icon"] = DEFAULT_SETTINGS["icon"]
-            else:
-                return jsonify({"ok": False, "error": "Invalid icon URL"}), 400
-        if "theme" in data and isinstance(data["theme"], dict):
-            settings["theme"] = _sanitize_theme_dict(data["theme"], settings["theme"])
-            settings["theme"]["accent_contrast"] = get_contrast_color(settings["theme"].get("accent_color", "#88c0d0"))
-        if "custom_themes" in data and isinstance(data["custom_themes"], dict):
-            sanitized_custom = {}
-            for tname, tvals in data["custom_themes"].items():
-                if isinstance(tname, str) and tname.strip() and isinstance(tvals, dict):
-                    sanitized_custom[tname.strip()[:40]] = _sanitize_theme_dict(tvals)
-            settings["custom_themes"] = sanitized_custom
-        if "tab_icons" in data and isinstance(data["tab_icons"], dict):
-            clean_tab_icons = {}
-            for tid, tsrc in data["tab_icons"].items():
-                safe_tsrc = _sanitize_icon_url(tsrc)
-                if isinstance(tid, str) and safe_tsrc:
-                    clean_tab_icons[tid] = safe_tsrc
-            settings["tab_icons"] = clean_tab_icons
-        if "visibility" in data and isinstance(data["visibility"], dict):
-            for vk, vv in data["visibility"].items():
-                if isinstance(vk, str):
-                    settings["visibility"][vk] = bool(vv)
-        save_settings(settings)
+        with SETTINGS_LOCK:
+            settings = load_settings()
+            if "title" in data and data["title"] is not None:
+                settings["title"] = str(data["title"]).replace("\r", " ").replace("\n", " ").strip()[:80] or DEFAULT_SETTINGS["title"]
+            if "icon" in data and data["icon"] is not None:
+                safe_icon = _sanitize_icon_url(data["icon"])
+                if safe_icon:
+                    settings["icon"] = safe_icon
+                elif str(data["icon"]).strip() == "":
+                    settings["icon"] = DEFAULT_SETTINGS["icon"]
+                else:
+                    return jsonify({"ok": False, "error": "Invalid icon URL"}), 400
+            if "theme" in data and isinstance(data["theme"], dict):
+                settings["theme"] = _sanitize_theme_dict(data["theme"], settings["theme"])
+                settings["theme"]["accent_contrast"] = get_contrast_color(settings["theme"].get("accent_color", "#88c0d0"))
+            if "custom_themes" in data and isinstance(data["custom_themes"], dict):
+                sanitized_custom = {}
+                for tname, tvals in data["custom_themes"].items():
+                    if isinstance(tname, str) and tname.strip() and isinstance(tvals, dict):
+                        sanitized_custom[tname.strip()[:40]] = _sanitize_theme_dict(tvals)
+                settings["custom_themes"] = sanitized_custom
+            if "tab_icons" in data and isinstance(data["tab_icons"], dict):
+                clean_tab_icons = {}
+                for tid, tsrc in data["tab_icons"].items():
+                    safe_tsrc = _sanitize_icon_url(tsrc)
+                    if isinstance(tid, str) and safe_tsrc:
+                        clean_tab_icons[tid] = safe_tsrc
+                settings["tab_icons"] = clean_tab_icons
+            if "visibility" in data and isinstance(data["visibility"], dict):
+                for vk, vv in data["visibility"].items():
+                    if isinstance(vk, str):
+                        settings["visibility"][vk] = bool(vv)
+            save_settings(settings)
         return jsonify({"ok": True, "settings": settings})
     return jsonify(load_settings())
 
@@ -936,16 +1070,16 @@ def api_save_theme():
     if not isinstance(theme_colors, dict):
         return jsonify({"ok": False, "error": "Invalid theme color data"}), 400
 
-    settings = load_settings()
-    if "custom_themes" not in settings or not isinstance(settings["custom_themes"], dict):
-        settings["custom_themes"] = {}
-
     clean_theme = _sanitize_theme_dict(theme_colors)
     if not clean_theme:
         return jsonify({"ok": False, "error": "No valid theme color values provided"}), 400
 
-    settings["custom_themes"][name] = clean_theme
-    save_settings(settings)
+    with SETTINGS_LOCK:
+        settings = load_settings()
+        if "custom_themes" not in settings or not isinstance(settings["custom_themes"], dict):
+            settings["custom_themes"] = {}
+        settings["custom_themes"][name] = clean_theme
+        save_settings(settings)
     return jsonify({"ok": True, "name": name, "custom_themes": settings["custom_themes"]})
 
 
@@ -958,12 +1092,13 @@ def api_delete_theme():
     if not name:
         return jsonify({"ok": False, "error": "Theme name is required"}), 400
 
-    settings = load_settings()
-    if "custom_themes" in settings and isinstance(settings["custom_themes"], dict):
-        if name in settings["custom_themes"]:
-            del settings["custom_themes"][name]
-            save_settings(settings)
-            return jsonify({"ok": True, "custom_themes": settings["custom_themes"]})
+    with SETTINGS_LOCK:
+        settings = load_settings()
+        if "custom_themes" in settings and isinstance(settings["custom_themes"], dict):
+            if name in settings["custom_themes"]:
+                del settings["custom_themes"][name]
+                save_settings(settings)
+                return jsonify({"ok": True, "custom_themes": settings["custom_themes"]})
     return jsonify({"ok": False, "error": "Theme not found"}), 404
 
 
@@ -1092,17 +1227,16 @@ def format_icon_name(stem: str, cat_id: str) -> str:
     clean = stem.lower().replace("-", " ").replace("_", " ")
     if clean in ("icon", "default", "logo") and cat_id:
         return format_console_name(cat_id)
-    subbed = re.sub(r"\bplaystation\s+ps(\d+)\b", r"PS \1", clean, flags=re.IGNORECASE)
-    subbed = re.sub(r"\bplaystation\s+(\d+)\b", r"PS \1", subbed, flags=re.IGNORECASE)
-    subbed = re.sub(r"\bplaystation\s+psvita\b", "PS Vita", subbed, flags=re.IGNORECASE)
-    subbed = re.sub(r"\bplaystation\s+psp\b", "PSP", subbed, flags=re.IGNORECASE)
-    subbed = re.sub(r"\bplaystation\s+vita\b", "PS Vita", subbed, flags=re.IGNORECASE)
-    subbed = re.sub(r"\bps(\d+)\b", r"PS \1", subbed, flags=re.IGNORECASE)
-    subbed = re.sub(r"\bpsvita\b", "PS Vita", subbed, flags=re.IGNORECASE)
-    subbed = re.sub(r"\bpsp\b", "PSP", subbed, flags=re.IGNORECASE)
-    if subbed != clean:
-        return subbed.strip()
-    return stem.replace("-", " ").replace("_", " ").title()
+    titled = clean.title()
+    subbed = re.sub(r"\bPlaystation\s+Ps(\d+)\b", r"PS \1", titled)
+    subbed = re.sub(r"\bPlaystation\s+(\d+)\b", r"PS \1", subbed)
+    subbed = re.sub(r"\bPlaystation\s+Psvita\b", "PS Vita", subbed)
+    subbed = re.sub(r"\bPlaystation\s+Psp\b", "PSP", subbed)
+    subbed = re.sub(r"\bPlaystation\s+Vita\b", "PS Vita", subbed)
+    subbed = re.sub(r"\bPs(\d+)\b", r"PS \1", subbed)
+    subbed = re.sub(r"\bPsvita\b", "PS Vita", subbed)
+    subbed = re.sub(r"\bPsp\b", "PSP", subbed)
+    return subbed.strip()
 
 
 def scan_icon_categories():
@@ -1110,15 +1244,14 @@ def scan_icon_categories():
     bundled_icons = (BUNDLE_DIR / "static" / "icons").resolve()
     valid_exts = {".svg", ".png", ".jpg", ".jpeg", ".webp", ".ico"}
 
+    base_dirs = [bundled_icons] if bundled_icons == icons_dir else [bundled_icons, icons_dir]
     cat_dirs = {}
-    for base in [bundled_icons, icons_dir]:
+    for base in base_dirs:
         if base.exists() and base.is_dir():
             for item in sorted(base.iterdir()):
                 if item.is_dir() and not item.name.startswith("."):
                     cat_id = item.name.lower()
-                    if cat_id not in cat_dirs:
-                        cat_dirs[cat_id] = []
-                    cat_dirs[cat_id].append(item)
+                    cat_dirs.setdefault(cat_id, []).append(item)
 
     # Always ensure custom category folder exists
     custom_dir = (icons_dir / "custom").resolve()
@@ -1158,8 +1291,11 @@ def scan_icon_categories():
         seen_filenames = set()
         group_id, group_name = get_manufacturer_group(cat_id)
         for p_dir in paths:
+            dir_name = p_dir.name
             for f in sorted(p_dir.iterdir()):
                 if f.is_file() and f.suffix.lower() in valid_exts and f.name not in seen_filenames and not f.name.startswith("."):
+                    if any(ch in f.name for ch in ('"', "'", "<", ">", "\\", "\n", "\r", "\0")):
+                        continue
                     seen_filenames.add(f.name)
                     stem = format_icon_name(f.stem, cat_id)
                     cat_icons.append({
@@ -1168,7 +1304,7 @@ def scan_icon_categories():
                         "cat": cat_id,
                         "group": group_id,
                         "manufacturer": group_name,
-                        "src": f"/static/icons/{cat_id}/{f.name}"
+                        "src": f"/static/icons/{dir_name}/{f.name}",
                     })
         group_counts[group_id] = group_counts.get(group_id, 0) + len(cat_icons)
         categories.append({
@@ -1288,23 +1424,24 @@ def api_upload_icon():
 
     safe_folder = secure_filename(target_folder).lower().replace(" ", "_") or "custom"
     dest_dir = (icons_dir / safe_folder).resolve()
-    dest_dir.mkdir(parents=True, exist_ok=True)
     filename = f"{clean_stem}{ext}"
     target_path = (dest_dir / filename).resolve()
     if os.path.commonpath([str(icons_dir), str(target_path)]) != str(icons_dir):
         return jsonify({"ok": False, "error": "Invalid path"}), 400
-    target_path.write_bytes(payload_bytes)
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    _atomic_write_bytes(target_path, payload_bytes)
     icon_url = f"/static/icons/{safe_folder}/{filename}"
 
-    settings = load_settings()
-    if icon_type == "tab" and tab_id:
-        if "tab_icons" not in settings or not isinstance(settings["tab_icons"], dict):
-            settings["tab_icons"] = {}
-        settings["tab_icons"][tab_id] = icon_url
-        save_settings(settings)
-    else:
-        settings["icon"] = icon_url
-        save_settings(settings)
+    with SETTINGS_LOCK:
+        settings = load_settings()
+        if icon_type == "tab" and tab_id:
+            if "tab_icons" not in settings or not isinstance(settings["tab_icons"], dict):
+                settings["tab_icons"] = {}
+            settings["tab_icons"][tab_id] = icon_url
+            save_settings(settings)
+        else:
+            settings["icon"] = icon_url
+            save_settings(settings)
     return jsonify({"ok": True, "icon": icon_url, "tab_id": tab_id if icon_type == "tab" else None, "folder": safe_folder})
 
 
@@ -1313,13 +1450,19 @@ def api_upload_icon():
 def favicon():
     settings = load_settings()
     icon_path = settings.get("icon", "/static/favicon.png")
-    if icon_path.startswith("/static/"):
-        rel_path = secure_filename(Path(icon_path[len("/static/"):]).name) or "favicon.png"
-        return send_from_directory(os.path.join(app.root_path, "static"), rel_path)
-    return send_from_directory(
-        os.path.join(app.root_path, "static"),
-        "favicon.png"
-    )
+    if isinstance(icon_path, str) and icon_path.startswith("/static/"):
+        rel_str = urllib.parse.unquote(icon_path[len("/static/"):]).split("?", 1)[0]
+        parts = [p for p in Path(rel_str).parts if p and p not in (".", "..")]
+        if parts and not any(ch in rel_str for ch in ("\\", "\0")):
+            rel_path = os.path.join(*parts)
+            base_static = (BASE_DIR / "static").resolve()
+            bundled_static = (BUNDLE_DIR / "static").resolve()
+            candidates = [base_static] if base_static == bundled_static else [base_static, bundled_static]
+            for s_root in candidates:
+                joined = safe_join(str(s_root), rel_path)
+                if joined and os.path.isfile(joined):
+                    return send_from_directory(s_root, rel_path)
+    return send_from_directory(str(static_dir), "favicon.png")
 
 
 @app.route("/api/rescan", methods=["POST"])
@@ -1342,7 +1485,7 @@ def api_favorite():
         return err_resp
     system = data.get("system")
     filename = data.get("filename")
-    if not system or not filename:
+    if not isinstance(system, str) or not isinstance(filename, str) or not system or not filename:
         return jsonify({"ok": False, "error": "missing system or filename"}), 400
 
     fav_key = f"{system}:{filename}"
@@ -1356,15 +1499,16 @@ def api_favorite():
             is_fav = True
         save_favorites(favorites)
 
-    # In-memory inline state updates prevent dropping cache
+    # Copy game list before sorting/replacing so concurrent readers never see half-mutated lists
     with LIBRARY_LOCK:
         library = load_cached_library()
         if system in library:
-            for game in library[system]["games"]:
-                if game["filename"] == filename:
-                    game["favorite"] = is_fav
-                    break
-            library[system]["games"].sort(key=lambda g_item: (not g_item["favorite"], get_sort_title(g_item["title"])))
+            updated_games = [
+                (dict(game, favorite=is_fav) if game.get("filename") == filename else game)
+                for game in library[system].get("games", [])
+            ]
+            updated_games.sort(key=lambda g_item: (not g_item.get("favorite"), get_sort_title(g_item.get("title", ""))))
+            library[system]["games"] = updated_games
             save_library_cache(library)
 
     return jsonify({"ok": True, "favorite": is_fav})
@@ -1377,7 +1521,7 @@ def api_hide():
         return err_resp
     system = data.get("system")
     filename = data.get("filename")
-    if not system or not filename:
+    if not isinstance(system, str) or not isinstance(filename, str) or not system or not filename:
         return jsonify({"ok": False, "error": "missing system or filename"}), 400
 
     hide_key = f"{system}:{filename}"
@@ -1391,14 +1535,14 @@ def api_hide():
             is_hidden = True
         save_hidden(hidden)
 
-    # In-memory inline state updates prevent dropping cache
+    # Copy game list before replacing so concurrent readers never see partial mutations
     with LIBRARY_LOCK:
         library = load_cached_library()
         if system in library:
-            for game in library[system]["games"]:
-                if game["filename"] == filename:
-                    game["hidden"] = is_hidden
-                    break
+            library[system]["games"] = [
+                (dict(game, hidden=is_hidden) if game.get("filename") == filename else game)
+                for game in library[system].get("games", [])
+            ]
             save_library_cache(library)
 
     return jsonify({"ok": True, "hidden": is_hidden})
@@ -1469,7 +1613,7 @@ def _extract_emulator_window_tokens(cmd_template: str) -> list:
     return tokens
 
 
-def _kwin_open_bus(dbus_addr: str = None):
+def _kwin_open_bus(dbus_addr: str | None = None):
     """Open a Gio session D-Bus connection, returning (bus, Gio, GLib, owns_bus)."""
     try:
         from gi.repository import Gio, GLib
@@ -1557,9 +1701,14 @@ def _kwin_unload_script(bus, Gio, GLib, plugin_name: str, js_path: str):
         pass
 
 
-def _kwin_eval_json(dbus_addr: str, body_js: str, timeout_ms: int = 1200):
+def _kwin_eval_json(dbus_addr: str, body_js: str, timeout_ms: int = 1200, shared_bus=None, shared_gi=None):
     """Execute a short one-shot KWin script that passes a JSON result back over D-Bus."""
-    bus, Gio, GLib, owns_bus = _kwin_open_bus(dbus_addr)
+    if shared_bus is not None and shared_gi is not None:
+        bus = shared_bus
+        Gio, GLib = shared_gi
+        owns_bus = False
+    else:
+        bus, Gio, GLib, owns_bus = _kwin_open_bus(dbus_addr)
     if not bus:
         return None
 
@@ -1644,7 +1793,7 @@ def _start_kwin_monitor_placement(env: dict, window_title: str, cmd_template: st
 var titleQuery = {json.dumps(window_title or "")}.toLowerCase();
 var wins = workspace.windowList() || [];
 var aw = workspace.activeWindow;
-var browserHints = ["zen", "firefox", "chrome", "chromium", "brave", "vivaldi", "opera", "edge", "librewolf", "floorp", "romcat"];
+var browserHints = ["zen", "firefox", "chrome", "chromium", "brave", "vivaldi", "opera", "microsoft-edge", "msedge", "librewolf", "floorp", "romcat"];
 var nonWebUtilities = ["org.kde.dolphin", "org.kde.konsole", "org.gnome.ptyxis", "kitty", "alacritty", "wezterm", "antigravity", "org.telegram.desktop"];
 function isBrowserOrApp(w) {{
     var cls = (w && w.resourceClass ? w.resourceClass : "").toLowerCase();
@@ -1730,6 +1879,7 @@ return {{
         existingMap[initialIds[i]] = true;
     }}
     var neverMove = {json.dumps(list(_KWIN_IGNORED_WINDOW_CLASSES))};
+    var matchTokens = {json.dumps(match_tokens)};
     var seenNew = {{}};
 
     function getTargetOutput() {{
@@ -1754,6 +1904,18 @@ return {{
         return false;
     }}
 
+    function matchesEmulator(w) {{
+        if (!matchTokens || matchTokens.length === 0) return true;
+        var cls = (w.resourceClass || "").toLowerCase();
+        var cap = (w.caption || "").toLowerCase();
+        for (var t = 0; t < matchTokens.length; t++) {{
+            if (cls.indexOf(matchTokens[t]) !== -1 || cap.indexOf(matchTokens[t]) !== -1) {{
+                return true;
+            }}
+        }}
+        return false;
+    }}
+
     function placeWindow(w) {{
         if (!w || w.deleted || w.specialWindow || !w.moveableAcrossScreens) return;
         var out = getTargetOutput();
@@ -1769,6 +1931,7 @@ return {{
         var id = w.internalId ? w.internalId.toString() : "";
         if (!id || existingMap[id] || seenNew[id]) return;
         if (isIgnoredWindow(w)) return;
+        if (!matchesEmulator(w)) return;
 
         seenNew[id] = Date.now();
         placeWindow(w);
@@ -1915,13 +2078,15 @@ for (var i = 0; i < wins.length; i++) {{
 return {{ moved: moved }};
 """
 
+    bus, Gio, GLib, owns_bus = _kwin_open_bus(dbus_addr)
+    shared_gi = (Gio, GLib) if bus else None
     try:
         start = time.time()
         tried_existing_fallback = False
         while time.time() - start < 10.0:
             time.sleep(0.5)
             proc_exited = proc is not None and proc.poll() is not None
-            res = _kwin_eval_json(dbus_addr, check_new_js)
+            res = _kwin_eval_json(dbus_addr, check_new_js, shared_bus=bus, shared_gi=shared_gi)
             if res and res.get("newCount", 0) > 0:
                 deadline = min(start + 10.0, time.time() + 2.5)
                 while time.time() < deadline:
@@ -1931,7 +2096,7 @@ return {{ moved: moved }};
             elapsed = time.time() - start
             if (proc_exited or elapsed >= 2.5) and not tried_existing_fallback and match_tokens:
                 tried_existing_fallback = True
-                fb = _kwin_eval_json(dbus_addr, fallback_existing_js)
+                fb = _kwin_eval_json(dbus_addr, fallback_existing_js, shared_bus=bus, shared_gi=shared_gi)
                 if fb and fb.get("moved", 0) > 0:
                     logging.info(f"Moved existing matching emulator window to '{target_output}'")
                     time.sleep(1.5)
@@ -1940,7 +2105,17 @@ return {{ moved: moved }};
             if proc_exited and elapsed >= 1.5:
                 break
     finally:
-        _cleanup_kwin_ctx(ctx_data)
+        if bus:
+            try:
+                _kwin_unload_script(bus, Gio, GLib, ctx_data.get("plugin_name"), ctx_data.get("js_path"))
+            finally:
+                if owns_bus:
+                    try:
+                        bus.close_sync(None)
+                    except Exception:
+                        pass
+        else:
+            _cleanup_kwin_ctx(ctx_data)
 
 
 def _build_launch_args(cmd_template: str, rom_path: str, windows: bool = False) -> list[str]:
@@ -1973,33 +2148,44 @@ def api_launch():
     filename_param = str(data.get("filename") or "").strip()
     window_title = str(data.get("window_title") or "").strip()
 
-    config = load_config()
-    sys_cfg = config["systems"].get(system)
-    if not sys_cfg:
+    if not isinstance(system, str) or not system:
         return jsonify({"ok": False, "error": "unknown system"}), 400
+
+    config = load_config()
+    systems_map = config.get("systems")
+    sys_cfg = systems_map.get(system) if isinstance(systems_map, dict) else None
+    if not isinstance(sys_cfg, dict):
+        return jsonify({"ok": False, "error": "unknown system"}), 400
+    cmd_template = sys_cfg.get("command")
+    if not isinstance(cmd_template, str) or not cmd_template.strip():
+        return jsonify({"ok": False, "error": "No launch command configured for this system."}), 400
 
     # Verify against server-scanned library cache to ensure path originates strictly from verified local scan
     lookup = get_game_lookup()
     matched_path = None
+    matched_filename = None
     matched_title = ""
     if filename_param and f"{system}:{filename_param}" in lookup:
         g_item = lookup[f"{system}:{filename_param}"]
         matched_path = g_item.get("path")
-        matched_title = g_item.get("title") or os.path.basename(matched_path)
+        matched_filename = g_item.get("filename")
+        matched_title = g_item.get("title") or os.path.basename(matched_path or "")
     else:
         library = load_cached_library()
         sys_games = library.get(system, {}).get("games", [])
         for game in sys_games:
             if game.get("path") == path_param or (filename_param and game.get("filename") == filename_param):
                 matched_path = game.get("path")
-                matched_title = game.get("title") or os.path.basename(matched_path)
+                matched_filename = game.get("filename")
+                matched_title = game.get("title") or os.path.basename(matched_path or "")
                 break
 
     if not matched_path or not os.path.isfile(matched_path):
         logging.warning(f"Launch failed: Game path '{path_param}' not found in library cache for [{system}]")
         return jsonify({"ok": False, "error": "Game not found in library cache"}), 404
 
-    filename_val = os.path.basename(matched_path)
+    # Preserve canonical library filename (e.g. folder name for Wii U / generic disc entries)
+    filename_val = matched_filename or os.path.basename(matched_path)
     game_title = matched_title or filename_val
     launch_key = f"{system}:{matched_path}"
     with LAUNCH_LOCK:
@@ -2007,6 +2193,9 @@ def api_launch():
         expired = [k for k, ts in RECENT_LAUNCHES.items() if now - ts >= LAUNCH_DEBOUNCE_SECONDS]
         for k in expired:
             RECENT_LAUNCHES.pop(k, None)
+        if launch_key in IN_FLIGHT_LAUNCHES:
+            logging.info(f"Duplicate launch blocked (in-flight) for [{system}] '{filename_val}'")
+            return jsonify({"ok": False, "error": f"{game_title} is already launching."}), 429
         with ACTIVE_SESSIONS_LOCK:
             for sess in ACTIVE_SESSIONS.values():
                 if sess.get("system") == system and sess.get("filename") == filename_val:
@@ -2018,162 +2207,203 @@ def api_launch():
             logging.info(f"Duplicate launch blocked by debounce for [{system}] '{filename_val}'")
             return jsonify({"ok": False, "error": f"{game_title} is already launching."}), 429
         RECENT_LAUNCHES[launch_key] = now
+        IN_FLIGHT_LAUNCHES.add(launch_key)
 
-    cmd_template = sys_cfg["command"]
     kwin_ctx = None
-    if os.name == "nt":
-        # Windows execution (shell=False to prevent command injection)
-        args = _build_launch_args(cmd_template, matched_path, windows=True)
-        logging.info(f"Launching [{system}] '{os.path.basename(matched_path)}' on Windows with args: {args}")
-        try:
-            proc = subprocess.Popen(
-                args,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
-        except Exception as e:
-            with LAUNCH_LOCK:
-                RECENT_LAUNCHES.pop(launch_key, None)
-            logging.error(f"Failed to launch [{system}] on Windows: {e}")
-            return jsonify({"ok": False, "error": "Emulator launch failed on Windows."}), 500
-    else:
-        # Linux / Unix execution
-        env = os.environ.copy()
-        uid = os.getuid() if hasattr(os, "getuid") else 1000
-        runtime_dir = f"/run/user/{uid}"
+    proc = None
+    try:
+        if os.name == "nt":
+            # Windows execution (shell=False to prevent command injection)
+            args = _build_launch_args(cmd_template, matched_path, windows=True)
+            logging.info(f"Launching [{system}] '{os.path.basename(matched_path)}' on Windows with args: {args}")
+            try:
+                proc = subprocess.Popen(
+                    args,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+            except Exception as e:
+                with LAUNCH_LOCK:
+                    RECENT_LAUNCHES.pop(launch_key, None)
+                logging.error(f"Failed to launch [{system}] on Windows: {e}")
+                return jsonify({"ok": False, "error": "Emulator launch failed on Windows."}), 500
+        else:
+            # Linux / Unix execution
+            env = os.environ.copy()
+            uid = os.getuid() if hasattr(os, "getuid") else 1000
+            runtime_dir = f"/run/user/{uid}"
 
-        if "XDG_RUNTIME_DIR" not in env:
-            env["XDG_RUNTIME_DIR"] = runtime_dir
-        if "DBUS_SESSION_BUS_ADDRESS" not in env and os.path.exists(f"{runtime_dir}/bus"):
-            env["DBUS_SESSION_BUS_ADDRESS"] = f"unix:path={runtime_dir}/bus"
-        if "DISPLAY" not in env:
-            env["DISPLAY"] = ":0"
-        if "WAYLAND_DISPLAY" not in env and os.path.exists(f"{runtime_dir}/wayland-0"):
-            env["WAYLAND_DISPLAY"] = "wayland-0"
-
-        if "XAUTHORITY" not in env:
-            xauth_candidates = []
-            if os.path.isdir(runtime_dir):
-                try:
-                    for entry in os.listdir(runtime_dir):
-                        if entry.startswith("xauth_"):
-                            candidate = os.path.join(runtime_dir, entry)
-                            if os.path.isfile(candidate) and os.path.getsize(candidate) > 0:
-                                xauth_candidates.append((os.path.getmtime(candidate), candidate))
-                except Exception:
-                    pass
-
-            if xauth_candidates:
-                xauth_candidates.sort(reverse=True)
-                env["XAUTHORITY"] = xauth_candidates[0][1]
-            else:
-                try:
-                    res = subprocess.run(
-                        ["systemctl", "--user", "show-environment"],
-                        capture_output=True, text=True, timeout=1
-                    )
-                    for line in res.stdout.splitlines():
-                        if line.startswith("XAUTHORITY="):
-                            val = line.split("=", 1)[1].strip()
-                            if val and os.path.exists(val):
-                                env["XAUTHORITY"] = val
-                                break
-                except Exception:
-                    pass
+            if "XDG_RUNTIME_DIR" not in env:
+                env["XDG_RUNTIME_DIR"] = runtime_dir
+            effective_runtime = env["XDG_RUNTIME_DIR"]
+            if "DBUS_SESSION_BUS_ADDRESS" not in env and os.path.exists(f"{effective_runtime}/bus"):
+                env["DBUS_SESSION_BUS_ADDRESS"] = f"unix:path={effective_runtime}/bus"
+            if "DISPLAY" not in env:
+                env["DISPLAY"] = ":0"
+            if "WAYLAND_DISPLAY" not in env and os.path.exists(f"{effective_runtime}/wayland-0"):
+                env["WAYLAND_DISPLAY"] = "wayland-0"
 
             if "XAUTHORITY" not in env:
-                home_xauth = os.path.expanduser("~/.Xauthority")
-                if os.path.exists(home_xauth):
-                    env["XAUTHORITY"] = home_xauth
+                xauth_candidates = []
+                if os.path.isdir(effective_runtime):
+                    try:
+                        for entry in os.listdir(effective_runtime):
+                            if entry.startswith("xauth_"):
+                                candidate = os.path.join(effective_runtime, entry)
+                                if os.path.isfile(candidate) and os.path.getsize(candidate) > 0:
+                                    xauth_candidates.append((os.path.getmtime(candidate), candidate))
+                    except OSError:
+                        pass
 
-        args = _build_launch_args(cmd_template, matched_path, windows=False)
-        if args and not os.path.isabs(args[0]):
-            resolved_bin = shutil.which(args[0])
-            if not resolved_bin:
-                candidates = [
-                    Path.home() / ".local" / "bin" / args[0],
-                    Path.home() / "Applications" / args[0],
-                    Path.home() / "Applications" / args[0].capitalize(),
-                ]
-                for cand in candidates:
-                    if cand.is_file() and os.access(str(cand), os.X_OK):
-                        resolved_bin = str(cand)
-                        break
-            if resolved_bin:
-                args[0] = resolved_bin
-        if shutil.which("systemd-run") and os.path.exists(f"{runtime_dir}/bus"):
-            args = ["systemd-run", "--user", "--scope", "--quiet"] + args
+                if xauth_candidates:
+                    xauth_candidates.sort(reverse=True)
+                    env["XAUTHORITY"] = xauth_candidates[0][1]
+                else:
+                    try:
+                        res = subprocess.run(
+                            ["systemctl", "--user", "show-environment"],
+                            check=False, capture_output=True, text=True, timeout=1
+                        )
+                        for line in res.stdout.splitlines():
+                            if line.startswith("XAUTHORITY="):
+                                val = line.split("=", 1)[1].strip()
+                                if val and os.path.exists(val):
+                                    env["XAUTHORITY"] = val
+                                    break
+                    except Exception:
+                        pass
 
-        exec_desc = ' '.join(args) if isinstance(args, list) else cmd_template
-        settings = load_settings()
-        if settings.get("visibility", {}).get("match_webpage_monitor", True):
-            kwin_ctx = _start_kwin_monitor_placement(env, window_title, cmd_template)
-        else:
-            kwin_ctx = None
-        logging.info(f"Launching [{system}] '{os.path.basename(matched_path)}' with command: {exec_desc}")
-        try:
-            proc = subprocess.Popen(
-                args,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                env=env,
-                start_new_session=True,
+                if "XAUTHORITY" not in env:
+                    home_xauth = os.path.expanduser("~/.Xauthority")
+                    if os.path.exists(home_xauth):
+                        env["XAUTHORITY"] = home_xauth
+
+            args = _build_launch_args(cmd_template, matched_path, windows=False)
+            if args and not os.path.isabs(args[0]):
+                resolved_bin = shutil.which(args[0])
+                if not resolved_bin:
+                    candidates = [
+                        Path.home() / ".local" / "bin" / args[0],
+                        Path.home() / "Applications" / args[0],
+                        Path.home() / "Applications" / args[0].capitalize(),
+                    ]
+                    for cand in candidates:
+                        if cand.is_file() and os.access(str(cand), os.X_OK):
+                            resolved_bin = str(cand)
+                            break
+                if resolved_bin:
+                    args[0] = resolved_bin
+            if shutil.which("systemd-run") and os.path.exists(f"{effective_runtime}/bus"):
+                args = ["systemd-run", "--user", "--scope", "--quiet"] + args
+
+            exec_desc = " ".join(args) if isinstance(args, list) else cmd_template
+            settings = load_settings()
+            if settings.get("visibility", {}).get("match_webpage_monitor", True):
+                kwin_ctx = _start_kwin_monitor_placement(env, window_title, cmd_template)
+            else:
+                kwin_ctx = None
+            logging.info(f"Launching [{system}] '{os.path.basename(matched_path)}' with command: {exec_desc}")
+            try:
+                proc = subprocess.Popen(
+                    args,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    env=env,
+                    start_new_session=True,
+                )
+            except FileNotFoundError:
+                _cleanup_kwin_ctx(kwin_ctx)
+                with LAUNCH_LOCK:
+                    RECENT_LAUNCHES.pop(launch_key, None)
+                logging.error(f"Emulator executable not found for [{system}]. Command: {exec_desc}")
+                return jsonify({"ok": False, "error": "Emulator executable not found. Please check your command in settings."}), 500
+            except Exception as e:
+                _cleanup_kwin_ctx(kwin_ctx)
+                with LAUNCH_LOCK:
+                    RECENT_LAUNCHES.pop(launch_key, None)
+                logging.error(f"Failed to launch emulator process for [{system}]: {e}")
+                return jsonify({"ok": False, "error": "Failed to launch emulator process."}), 500
+
+        if kwin_ctx:
+            placement_thread = threading.Thread(
+                target=_finish_kwin_monitor_placement,
+                args=(kwin_ctx, proc),
+                daemon=True,
             )
-        except FileNotFoundError:
-            _cleanup_kwin_ctx(kwin_ctx)
-            with LAUNCH_LOCK:
-                RECENT_LAUNCHES.pop(launch_key, None)
-            logging.error(f"Emulator executable not found for [{system}]. Command: {exec_desc}")
-            return jsonify({"ok": False, "error": "Emulator executable not found. Please check your command in settings."}), 500
-        except Exception as e:
-            _cleanup_kwin_ctx(kwin_ctx)
-            with LAUNCH_LOCK:
-                RECENT_LAUNCHES.pop(launch_key, None)
-            logging.error(f"Failed to launch emulator process for [{system}]: {e}")
-            return jsonify({"ok": False, "error": "Failed to launch emulator process."}), 500
+            placement_thread.start()
 
-    if kwin_ctx:
-        placement_thread = threading.Thread(
-            target=_finish_kwin_monitor_placement,
-            args=(kwin_ctx, proc),
+        start_time = time.time()
+        session_id = f"{system}:{filename_val}:{int(start_time * 1000)}"
+        with ACTIVE_SESSIONS_LOCK:
+            ACTIVE_SESSIONS[session_id] = {
+                "session_id": session_id,
+                "system": system,
+                "filename": filename_val,
+                "title": game_title,
+                "started_at": start_time,
+                "proc": proc,
+            }
+
+        monitor_thread = threading.Thread(
+            target=_monitor_play_session,
+            args=(session_id, proc, system, filename_val, game_title, start_time),
             daemon=True,
         )
-        placement_thread.start()
-
-    start_time = time.time()
-    session_id = f"{system}:{filename_val}:{int(start_time * 1000)}"
-    with ACTIVE_SESSIONS_LOCK:
-        ACTIVE_SESSIONS[session_id] = {
-            "session_id": session_id,
-            "system": system,
-            "filename": filename_val,
-            "title": game_title,
-            "started_at": start_time,
-            "proc": proc,
-        }
-
-    monitor_thread = threading.Thread(
-        target=_monitor_play_session,
-        args=(session_id, proc, system, filename_val, game_title, start_time),
-        daemon=True
-    )
-    monitor_thread.start()
-
-    return jsonify({"ok": True})
+        monitor_thread.start()
+        return jsonify({"ok": True})
+    finally:
+        with LAUNCH_LOCK:
+            IN_FLIGHT_LAUNCHES.discard(launch_key)
 
 
 @app.route("/api/stats", methods=["GET"])
 def api_get_stats():
+    scope = (request.args.get("scope") or "").strip().lower()
     stats = load_stats()
-    config = load_config()
-    systems_cfg = config.get("systems", {})
-    lookup = get_game_lookup()
+    summary_raw = stats.get("summary", {})
+    total_time = summary_raw.get("total_play_time_seconds", 0)
+    total_sessions = summary_raw.get("total_sessions", 0)
+    last_played = summary_raw.get("last_played", 0)
 
-    total_time = stats.get("summary", {}).get("total_play_time_seconds", 0)
+    active_list = []
+    with ACTIVE_SESSIONS_LOCK:
+        now = time.time()
+        for s_id, s_info in ACTIVE_SESSIONS.items():
+            s_proc = s_info.get("proc")
+            if s_proc is not None and s_proc.poll() is not None:
+                continue
+            active_list.append({
+                "session_id": s_id,
+                "system": s_info.get("system") or "",
+                "filename": s_info.get("filename") or "",
+                "title": s_info.get("title") or "",
+                "elapsed_seconds": int(now - s_info.get("started_at", now)),
+            })
+
+    rev = f"{total_time}:{total_sessions}:{last_played}:{_stats_mtime_ns}"
+    if scope == "index":
+        compact_games = {
+            gk: {
+                "play_count": gv.get("play_count", 0),
+                "play_time_seconds": gv.get("play_time_seconds", 0),
+            }
+            for gk, gv in stats.get("games", {}).items()
+            if isinstance(gv, dict) and gv.get("play_count", 0) > 0
+        }
+        return jsonify({
+            "ok": True,
+            "rev": rev,
+            "active_sessions": active_list,
+            "games": compact_games,
+        })
+
+    config = load_config()
+    systems_cfg = config.get("systems", {}) if isinstance(config.get("systems"), dict) else {}
+    lookup = get_game_lookup()
 
     systems_breakdown = []
     all_sys_ids = list(systems_cfg.keys())
-    for s_id in stats.get("systems", {}).keys():
+    for s_id in stats.get("systems", {}):
         if s_id not in all_sys_ids:
             all_sys_ids.append(s_id)
 
@@ -2189,7 +2419,7 @@ def api_get_stats():
             "play_count": plays,
             "play_time_seconds": sec,
             "formatted_time": format_duration(sec),
-            "percent": pct
+            "percent": pct,
         })
     systems_breakdown.sort(key=lambda s: s["play_time_seconds"], reverse=True)
 
@@ -2216,7 +2446,7 @@ def api_get_stats():
             "play_time_seconds": d_sec,
             "formatted_time": format_duration(d_sec),
             "play_count": d_stat.get("play_count", 0),
-            "systems": d_stat.get("systems", {})
+            "systems": d_stat.get("systems", {}),
         })
 
     # Pre-index recent sessions by game_key and (system, filename) for O(1) lookups
@@ -2226,7 +2456,7 @@ def api_get_stats():
         r_session_item = {
             "started_at": r.get("started_at", 0),
             "duration_seconds": r.get("duration_seconds", 0),
-            "formatted_duration": format_duration(r.get("duration_seconds", 0))
+            "formatted_duration": format_duration(r.get("duration_seconds", 0)),
         }
         r_gk = r.get("game_key")
         if r_gk and len(recent_by_key.setdefault(r_gk, [])) < 10:
@@ -2246,27 +2476,17 @@ def api_get_stats():
             g_daily = gstat.get("daily", {})
             history_30d = [int(g_daily.get(d, 0)) for d in dates_30d]
 
-            # Longest session
             longest_sec = gstat.get("longest_session_seconds", 0)
             if not longest_sec:
                 daily_vals = [int(v) for v in g_daily.values() if v > 0]
                 longest_sec = max(daily_vals) if daily_vals else (sec // max(1, play_count))
 
-            # Average session
             avg_sec = sec // max(1, play_count)
-
-            # First and Last played
             first_played = gstat.get("first_played") or gstat.get("last_played", 0)
-            last_played = gstat.get("last_played", 0)
-
-            # Active days in last 30 days
+            last_played_g = gstat.get("last_played", 0)
             active_days_count = sum(1 for v in history_30d if v > 0)
-
-            # System percent share
             sys_total_time = stats.get("systems", {}).get(sys_id, {}).get("play_time_seconds", 0)
             pct_system = round((sec / sys_total_time * 100), 1) if sys_total_time > 0 else 0
-
-            # Matching recent sessions from pre-indexed lookup
             game_recent_sessions = recent_by_key.get(gkey) or recent_by_file.get((sys_id, gstat.get("filename", "")), [])
 
             top_games.append({
@@ -2284,118 +2504,142 @@ def api_get_stats():
                 "avg_session_seconds": avg_sec,
                 "formatted_avg_session": format_duration(avg_sec),
                 "first_played": first_played,
-                "last_played": last_played,
+                "last_played": last_played_g,
                 "pct_system": pct_system,
                 "active_days_count": active_days_count,
                 "daily": g_daily,
                 "recent_sessions": game_recent_sessions,
                 "cover": g_meta.get("cover"),
                 "history_30d": history_30d,
-                "history_14d": history_30d,
-                "history_dates": dates_labels_30d
+                "history_dates": dates_labels_30d,
             })
     top_games.sort(key=lambda g: g["play_time_seconds"], reverse=True)
-
-    active_list = []
-    with ACTIVE_SESSIONS_LOCK:
-        now = time.time()
-        for s_id, s_info in ACTIVE_SESSIONS.items():
-            active_list.append({
-                "session_id": s_id,
-                "system": s_info.get("system"),
-                "filename": s_info.get("filename"),
-                "title": s_info.get("title"),
-                "elapsed_seconds": int(now - s_info.get("started_at", now))
-            })
 
     recent_formatted = []
     for r in stats.get("recent_sessions", [])[:25]:
         gkey = r.get("game_key")
         g_meta = lookup.get(gkey) or {}
+        r_sys = r.get("system") or ""
         recent_formatted.append({
             "game_key": gkey,
-            "system": r.get("system"),
-            "system_name": systems_cfg.get(r.get("system", ""), {}).get("name", r.get("system", "").upper()),
+            "system": r_sys,
+            "system_name": systems_cfg.get(r_sys, {}).get("name", r_sys.upper()),
             "filename": r.get("filename"),
             "path": g_meta.get("path", ""),
             "title": r.get("title"),
             "started_at": r.get("started_at"),
             "duration_seconds": r.get("duration_seconds", 0),
             "formatted_duration": format_duration(r.get("duration_seconds", 0)),
-            "cover": g_meta.get("cover")
+            "cover": g_meta.get("cover"),
         })
 
-    distinct_games = len([g for g in stats.get("games", {}).values() if g.get("play_count", 0) > 0])
+    distinct_games = len(top_games)
     top_console_name = systems_breakdown[0]["name"] if systems_breakdown and systems_breakdown[0]["play_time_seconds"] > 0 else "None"
 
-    return jsonify({
+    payload = {
         "ok": True,
+        "rev": rev,
         "summary": {
             "total_play_time_seconds": total_time,
             "formatted_total_time": format_duration(total_time),
-            "total_sessions": stats.get("summary", {}).get("total_sessions", 0),
+            "total_sessions": total_sessions,
             "total_distinct_games": distinct_games,
             "top_console": top_console_name,
-            "last_played": stats.get("summary", {}).get("last_played", 0)
+            "last_played": last_played,
         },
         "systems": systems_breakdown,
         "top_games": top_games,
         "recent_sessions": recent_formatted,
         "active_sessions": active_list,
-        "daily_activity": daily_history,
-        "games": stats.get("games", {})
-    })
+    }
+    if scope != "stats":
+        payload["daily_activity"] = daily_history
+        payload["games"] = stats.get("games", {})
+    return jsonify(payload)
 
 
 @app.route("/api/stats/reset", methods=["POST"])
 def api_reset_stats():
-    data = request.get_json(silent=True) or {}
+    if request.data:
+        data, err_resp = _get_json_dict()
+        if err_resp:
+            return err_resp
+    else:
+        data = {}
     game_key = data.get("game_key")
+    if game_key is not None and not isinstance(game_key, str):
+        return jsonify({"ok": False, "error": "Invalid game_key"}), 400
     with STATS_LOCK:
         if game_key:
             stats = load_stats()
-            if game_key in stats.get("games", {}):
-                del stats["games"][game_key]
-                stats["recent_sessions"] = [r for r in stats.get("recent_sessions", []) if r.get("game_key") != game_key]
+            games_map = stats.get("games", {})
+            if game_key in games_map:
+                removed_game = games_map.pop(game_key)
+                removed_sys = removed_game.get("system")
+                removed_daily = removed_game.get("daily", {}) if isinstance(removed_game.get("daily"), dict) else {}
+                old_recent = stats.get("recent_sessions", [])
+                kept_recent = [r for r in old_recent if r.get("game_key") != game_key]
+                removed_recent_counts = {}
+                for r in old_recent:
+                    if r.get("game_key") == game_key:
+                        ts = r.get("started_at")
+                        if ts:
+                            dk = time.strftime("%Y-%m-%d", time.localtime(ts))
+                            removed_recent_counts[dk] = removed_recent_counts.get(dk, 0) + 1
+                stats["recent_sessions"] = kept_recent
+
                 new_systems = {}
+                new_daily = {}
                 total_sec = 0
                 total_sess = 0
                 max_last = 0
-                for g in stats.get("games", {}).values():
+                for g in games_map.values():
                     sys_id = g.get("system")
                     p_cnt = g.get("play_count", 0)
                     p_sec = g.get("play_time_seconds", 0)
                     total_sec += p_sec
                     total_sess += p_cnt
-                    if g.get("last_played", 0) > max_last:
-                        max_last = g.get("last_played", 0)
+                    max_last = max(max_last, g.get("last_played", 0))
                     if sys_id:
                         s_stat = new_systems.setdefault(sys_id, {"play_count": 0, "play_time_seconds": 0})
                         s_stat["play_count"] += p_cnt
                         s_stat["play_time_seconds"] += p_sec
+                    g_daily = g.get("daily", {})
+                    if isinstance(g_daily, dict):
+                        for d_key, d_sec in g_daily.items():
+                            d_sec_int = int(d_sec or 0)
+                            if d_sec_int <= 0:
+                                continue
+                            day_entry = new_daily.setdefault(d_key, {
+                                "play_time_seconds": 0,
+                                "play_count": 0,
+                                "systems": {},
+                            })
+                            day_entry["play_time_seconds"] += d_sec_int
+                            if sys_id:
+                                day_entry["systems"][sys_id] = day_entry["systems"].get(sys_id, 0) + d_sec_int
+
+                # Carry forward play_count per remaining day without letting it drop below 0
+                old_daily = stats.get("daily_activity", {})
+                for d_key, day_entry in new_daily.items():
+                    prev_count = int((old_daily.get(d_key) or {}).get("play_count", 0))
+                    sub_count = removed_recent_counts.get(d_key, 0)
+                    if sub_count == 0 and removed_sys and int(removed_daily.get(d_key, 0) or 0) > 0:
+                        sub_count = 1
+                    day_entry["play_count"] = max(1, prev_count - sub_count)
+
+                stats["daily_activity"] = new_daily
                 stats["systems"] = new_systems
                 stats["summary"] = {
                     "total_play_time_seconds": total_sec,
                     "total_sessions": total_sess,
-                    "last_played": max_last
+                    "last_played": max_last,
                 }
                 save_stats(stats)
                 return jsonify({"ok": True, "message": f"Reset stats for {game_key}"})
             return jsonify({"ok": False, "error": "Game not found in stats"}), 404
         else:
-            stats = {
-                "version": 1,
-                "summary": {
-                    "total_play_time_seconds": 0,
-                    "total_sessions": 0,
-                    "last_played": 0
-                },
-                "systems": {},
-                "games": {},
-                "recent_sessions": [],
-                "daily_activity": {}
-            }
-            save_stats(stats)
+            save_stats(_empty_stats())
             return jsonify({"ok": True, "message": "All play stats have been reset."})
 
 
@@ -2439,65 +2683,104 @@ def generate_title_candidates(title: str) -> list:
     return candidates
 
 
-def fetch_one_cover(api_key: str, title: str, key: str) -> bool:
+def _download_image_bytes(image_url: str, max_bytes: int = 15 * 1024 * 1024, timeout: int = 15, session=None) -> bytes | None:
+    """Stream an image from a validated SteamGridDB URL with redirect checks and size cap."""
+    getter = session.get if session is not None else requests.get
+    current_url = _validate_steamgriddb_url(image_url)
+    for _ in range(4):
+        if not current_url:
+            return None
+        with getter(current_url, timeout=timeout, stream=True, allow_redirects=False) as resp:
+            if resp.status_code in (301, 302, 303, 307, 308):
+                loc = resp.headers.get("Location")
+                if not loc:
+                    return None
+                current_url = _validate_steamgriddb_url(urllib.parse.urljoin(current_url, loc))
+                continue
+            resp.raise_for_status()
+            buf = bytearray()
+            for chunk in resp.iter_content(chunk_size=65536):
+                if not chunk:
+                    continue
+                buf.extend(chunk)
+                if len(buf) > max_bytes:
+                    raise ValueError("Image download exceeded maximum allowed size")
+            return bytes(buf)
+    return None
+
+
+def _remove_stale_cover_variants(covers_dir: Path, key: str, keep_name: str):
+    """Remove old cover extensions for key only after the new cover has been written."""
+    for old_ext in (".jpg", ".jpeg", ".png"):
+        old_safe = secure_filename(f"{key}{old_ext}")
+        if not old_safe or old_safe == keep_name:
+            continue
+        old_file = (covers_dir / old_safe).resolve()
+        if os.path.commonpath([str(covers_dir), str(old_file)]) == str(covers_dir) and old_file.is_file():
+            try:
+                old_file.unlink()
+            except OSError:
+                pass
+
+
+def fetch_one_cover(api_key: str, title: str, key: str, session=None) -> bool:
     headers = {"Authorization": f"Bearer {api_key}"}
     candidates = generate_title_candidates(title)
+    owns_session = session is None
+    sess = session if session is not None else requests.Session()
+    tried_game_ids = set()
 
-    for cand in candidates:
-        try:
-            search_url = f"https://www.steamgriddb.com/api/v2/search/autocomplete/{requests.utils.quote(cand)}"
-            r = requests.get(search_url, headers=headers, timeout=10)
-            r.raise_for_status()
-            results = r.json().get("data", [])
-            if not results:
-                continue
-            game_id = results[0]["id"]
+    try:
+        for cand in candidates:
+            try:
+                search_url = f"https://www.steamgriddb.com/api/v2/search/autocomplete/{requests.utils.quote(cand)}"
+                r = sess.get(search_url, headers=headers, timeout=10)
+                r.raise_for_status()
+                results = r.json().get("data", [])
+                if not results:
+                    continue
+                game_id = results[0]["id"]
+                if game_id in tried_game_ids:
+                    continue
+                tried_game_ids.add(game_id)
 
-            # Prioritize 600x900 / 342x482 / 660x930 portrait box-art and exclude humor / nsfw
-            grids_url = f"https://www.steamgriddb.com/api/v2/grids/game/{game_id}?dimensions=600x900,342x482,660x930&nsfw=false&humor=false"
-            r = requests.get(grids_url, headers=headers, timeout=10)
-            r.raise_for_status()
-            grids = r.json().get("data", [])
-            if not grids:
-                # Fallback to any dimensions without humor/nsfw
-                fallback_url = f"https://www.steamgriddb.com/api/v2/grids/game/{game_id}?nsfw=false&humor=false"
-                r = requests.get(fallback_url, headers=headers, timeout=10)
+                # Prioritize 600x900 / 342x482 / 660x930 portrait box-art and exclude humor / nsfw
+                grids_url = f"https://www.steamgriddb.com/api/v2/grids/game/{game_id}?dimensions=600x900,342x482,660x930&nsfw=false&humor=false"
+                r = sess.get(grids_url, headers=headers, timeout=10)
                 r.raise_for_status()
                 grids = r.json().get("data", [])
+                if not grids:
+                    # Fallback to any dimensions without humor/nsfw
+                    fallback_url = f"https://www.steamgriddb.com/api/v2/grids/game/{game_id}?nsfw=false&humor=false"
+                    r = sess.get(fallback_url, headers=headers, timeout=10)
+                    r.raise_for_status()
+                    grids = r.json().get("data", [])
 
-            if not grids:
+                if not grids:
+                    continue
+
+                image_url = grids[0].get("url")
+                img_bytes = _download_image_bytes(image_url, session=sess)
+                if not img_bytes:
+                    continue
+
+                safe_name = secure_filename(f"{key}.jpg")
+                if not safe_name:
+                    continue
+
+                covers_dir = COVERS_DIR.resolve()
+                out_path = (covers_dir / safe_name).resolve()
+                if os.path.commonpath([str(covers_dir), str(out_path)]) != str(covers_dir):
+                    return False
+
+                if compress_and_save_image(img_bytes, str(out_path)):
+                    _remove_stale_cover_variants(covers_dir, key, safe_name)
+                    return True
+            except Exception:
                 continue
-
-            image_url = grids[0].get("url")
-            safe_img_url = _validate_steamgriddb_url(image_url)
-            if not safe_img_url:
-                continue
-            img_resp = requests.get(safe_img_url, timeout=15)
-            img_resp.raise_for_status()
-
-            safe_name = secure_filename(f"{key}.jpg")
-            if not safe_name:
-                continue
-
-            covers_dir = COVERS_DIR.resolve()
-            out_path = (covers_dir / safe_name).resolve()
-            if os.path.commonpath([str(covers_dir), str(out_path)]) != str(covers_dir):
-                return False
-
-            for old_ext in (".jpg", ".jpeg", ".png"):
-                old_safe = secure_filename(f"{key}{old_ext}")
-                if old_safe:
-                    old_file = (covers_dir / old_safe).resolve()
-                    if os.path.commonpath([str(covers_dir), str(old_file)]) == str(covers_dir) and old_file.is_file():
-                        try:
-                            old_file.unlink()
-                        except Exception:
-                            pass
-
-            if compress_and_save_image(img_resp.content, str(out_path)):
-                return True
-        except Exception:
-            continue
+    finally:
+        if owns_session:
+            sess.close()
 
     return False
 
@@ -2509,16 +2792,23 @@ def api_fetch_cover_single():
         return err_resp
     system = data.get("system")
     filename = data.get("filename")
-    query = (data.get("query") or "").strip()
+    query = str(data.get("query") or "").strip()
+
+    if not isinstance(system, str) or not isinstance(filename, str) or not system or not filename:
+        return jsonify({"ok": False, "error": "Unknown system or filename"}), 400
 
     config = load_config()
     api_key = config.get("steamgriddb", {}).get("api_key", "")
     if not api_key or api_key == "YOUR_API_KEY_HERE":
         return jsonify({"ok": False, "error": "No SteamGridDB API key set in settings."}), 400
 
-    sys_cfg = config["systems"].get(system)
-    if not sys_cfg or not filename:
+    systems_map = config.get("systems")
+    if not isinstance(systems_map, dict) or system not in systems_map:
         return jsonify({"ok": False, "error": "Unknown system or filename"}), 400
+
+    lookup = get_game_lookup()
+    if f"{system}:{filename}" not in lookup:
+        return jsonify({"ok": False, "error": "Game not found in library cache"}), 404
 
     key = safe_key(system, filename)
     title = query if query else clean_title(filename)
@@ -2527,17 +2817,17 @@ def api_fetch_cover_single():
     if not success:
         return jsonify({"ok": False, "error": f"No cover found on SteamGridDB for '{title}'"}), 404
 
-    # Update state variables instantly without triggering heavy scans
+    cover_url = f"/static/covers/{key}.jpg"
     with LIBRARY_LOCK:
         library = load_cached_library()
         if system in library:
-            for game in library[system]["games"]:
-                if game["filename"] == filename:
-                    game["cover"] = f"/static/covers/{key}.jpg"
-                    break
+            library[system]["games"] = [
+                (dict(game, cover=cover_url) if game.get("filename") == filename else game)
+                for game in library[system].get("games", [])
+            ]
             save_library_cache(library)
 
-    return jsonify({"ok": True, "cover": f"/static/covers/{key}.jpg"})
+    return jsonify({"ok": True, "cover": cover_url})
 
 
 @app.route("/api/search_covers", methods=["POST"])
@@ -2545,10 +2835,10 @@ def api_search_covers():
     data, err_resp = _get_json_dict()
     if err_resp:
         return err_resp
-    query = (data.get("query") or "").strip()
+    query = str(data.get("query") or "").strip()
     filename = data.get("filename")
 
-    if not query and filename:
+    if not query and isinstance(filename, str) and filename:
         query = clean_title(filename)
 
     config = load_config()
@@ -2560,67 +2850,69 @@ def api_search_covers():
     candidates = generate_title_candidates(query)
 
     game_matches = []
-    for cand in candidates:
-        try:
-            search_url = f"https://www.steamgriddb.com/api/v2/search/autocomplete/{requests.utils.quote(cand)}"
-            r = requests.get(search_url, headers=headers, timeout=8)
-            if r.ok:
-                items = r.json().get("data", [])
-                for g in items:
-                    if not any(m["id"] == g["id"] for m in game_matches):
-                        game_matches.append(g)
-            if len(game_matches) >= 3:
-                break
-        except Exception:
-            pass
-
-    if not game_matches:
-        return jsonify({"ok": False, "error": f"No games found on SteamGridDB for '{query}'"}), 404
-
-    # Get vertical portrait box-art grids for the matched games
     grids_found = []
-    for g in game_matches[:3]:
-        try:
-            g_id = g["id"]
-            grids_url = f"https://www.steamgriddb.com/api/v2/grids/game/{g_id}?dimensions=600x900,342x482,660x930&nsfw=false&humor=false"
-            r = requests.get(grids_url, headers=headers, timeout=8)
-            if r.ok:
-                items = r.json().get("data", [])
-                for item in items:
-                    grids_found.append({
-                        "id": item.get("id"),
-                        "game_title": g.get("name"),
-                        "thumb": item.get("thumb") or item.get("url"),
-                        "url": item.get("url"),
-                        "width": item.get("width"),
-                        "height": item.get("height"),
-                        "author": item.get("author", {}).get("name", "") if isinstance(item.get("author"), dict) else ""
-                    })
-                    if len(grids_found) >= 16:
-                        break
-            if len(grids_found) >= 12:
-                break
-        except Exception:
-            pass
+    with requests.Session() as sess:
+        for cand in candidates:
+            try:
+                search_url = f"https://www.steamgriddb.com/api/v2/search/autocomplete/{requests.utils.quote(cand)}"
+                r = sess.get(search_url, headers=headers, timeout=8)
+                if r.ok:
+                    items = r.json().get("data", [])
+                    for g in items:
+                        if not any(m["id"] == g["id"] for m in game_matches):
+                            game_matches.append(g)
+                if len(game_matches) >= 3:
+                    break
+            except Exception:
+                pass
 
-    if not grids_found:
-        # Fallback to any dimensions
-        try:
-            g_id = game_matches[0]["id"]
-            fallback_url = f"https://www.steamgriddb.com/api/v2/grids/game/{g_id}?nsfw=false&humor=false"
-            r = requests.get(fallback_url, headers=headers, timeout=8)
-            if r.ok:
-                for item in r.json().get("data", [])[:12]:
-                    grids_found.append({
-                        "id": item.get("id"),
-                        "game_title": game_matches[0].get("name"),
-                        "thumb": item.get("thumb") or item.get("url"),
-                        "url": item.get("url"),
-                        "width": item.get("width"),
-                        "height": item.get("height"),
-                    })
-        except Exception:
-            pass
+        if not game_matches:
+            return jsonify({"ok": False, "error": f"No games found on SteamGridDB for '{query}'"}), 404
+
+        # Get vertical portrait box-art grids for the matched games
+        for g in game_matches[:3]:
+            try:
+                g_id = g["id"]
+                grids_url = f"https://www.steamgriddb.com/api/v2/grids/game/{g_id}?dimensions=600x900,342x482,660x930&nsfw=false&humor=false"
+                r = sess.get(grids_url, headers=headers, timeout=8)
+                if r.ok:
+                    items = r.json().get("data", [])
+                    for item in items:
+                        grids_found.append({
+                            "id": item.get("id"),
+                            "game_title": g.get("name"),
+                            "thumb": item.get("thumb") or item.get("url"),
+                            "url": item.get("url"),
+                            "width": item.get("width"),
+                            "height": item.get("height"),
+                            "author": item.get("author", {}).get("name", "") if isinstance(item.get("author"), dict) else "",
+                        })
+                        if len(grids_found) >= 16:
+                            break
+                if len(grids_found) >= 12:
+                    break
+            except Exception:
+                pass
+
+        if not grids_found:
+            # Fallback to any dimensions
+            try:
+                g_id = game_matches[0]["id"]
+                fallback_url = f"https://www.steamgriddb.com/api/v2/grids/game/{g_id}?nsfw=false&humor=false"
+                r = sess.get(fallback_url, headers=headers, timeout=8)
+                if r.ok:
+                    for item in r.json().get("data", [])[:12]:
+                        grids_found.append({
+                            "id": item.get("id"),
+                            "game_title": game_matches[0].get("name"),
+                            "thumb": item.get("thumb") or item.get("url"),
+                            "url": item.get("url"),
+                            "width": item.get("width"),
+                            "height": item.get("height"),
+                            "author": item.get("author", {}).get("name", "") if isinstance(item.get("author"), dict) else "",
+                        })
+            except Exception:
+                pass
 
     return jsonify({"ok": True, "query": query, "games": game_matches[:3], "grids": grids_found})
 
@@ -2634,20 +2926,26 @@ def api_apply_cover():
     filename = data.get("filename")
     image_url = data.get("image_url")
 
-    if not system or not filename or not image_url:
+    if not isinstance(system, str) or not isinstance(filename, str) or not isinstance(image_url, str) or not system or not filename or not image_url:
         return jsonify({"ok": False, "error": "Missing system, filename, or image_url"}), 400
 
     config = load_config()
-    if system not in config.get("systems", {}):
+    systems_map = config.get("systems")
+    if not isinstance(systems_map, dict) or system not in systems_map:
         return jsonify({"ok": False, "error": "Unknown system"}), 400
+
+    lookup = get_game_lookup()
+    if f"{system}:{filename}" not in lookup:
+        return jsonify({"ok": False, "error": "Game not found in library cache"}), 404
 
     try:
         safe_url = _validate_steamgriddb_url(image_url)
         if not safe_url:
             return jsonify({"ok": False, "error": "Only valid SteamGridDB image URLs are permitted"}), 400
 
-        img_resp = requests.get(safe_url, timeout=15)
-        img_resp.raise_for_status()
+        img_bytes = _download_image_bytes(safe_url)
+        if not img_bytes:
+            return jsonify({"ok": False, "error": "Only valid SteamGridDB image URLs are permitted"}), 400
 
         key = safe_key(system, filename)
         safe_name = secure_filename(f"{key}.jpg")
@@ -2659,31 +2957,25 @@ def api_apply_cover():
         if os.path.commonpath([str(covers_dir), str(out_path)]) != str(covers_dir):
             return jsonify({"ok": False, "error": "Directory traversal detected"}), 400
 
-        for old_ext in (".jpg", ".jpeg", ".png"):
-            old_safe = secure_filename(f"{key}{old_ext}")
-            if old_safe:
-                old_file = (covers_dir / old_safe).resolve()
-                if os.path.commonpath([str(covers_dir), str(old_file)]) == str(covers_dir) and old_file.is_file():
-                    try:
-                        old_file.unlink()
-                    except Exception:
-                        pass
-
-        if not compress_and_save_image(img_resp.content, str(out_path)):
+        if not compress_and_save_image(img_bytes, str(out_path)):
             return jsonify({"ok": False, "error": "Failed to process and save image"}), 500
+        _remove_stale_cover_variants(covers_dir, key, safe_name)
 
+        cover_url = f"/static/covers/{key}.jpg"
         with LIBRARY_LOCK:
             library = load_cached_library()
             if system in library:
-                for game in library[system]["games"]:
-                    if game["filename"] == filename:
-                        game["cover"] = f"/static/covers/{key}.jpg"
-                        break
+                library[system]["games"] = [
+                    (dict(game, cover=cover_url) if game.get("filename") == filename else game)
+                    for game in library[system].get("games", [])
+                ]
                 save_library_cache(library)
 
-        return jsonify({"ok": True, "cover": f"/static/covers/{key}.jpg"})
+        return jsonify({"ok": True, "cover": cover_url})
     except requests.RequestException:
         return jsonify({"ok": False, "error": "Failed to download image from SteamGridDB."}), 502
+    except ValueError as ve:
+        return jsonify({"ok": False, "error": str(ve)}), 400
     except Exception:
         return jsonify({"ok": False, "error": "Failed to apply cover image."}), 500
 
@@ -2695,40 +2987,62 @@ def api_fetch_covers():
     if not api_key or api_key == "YOUR_API_KEY_HERE":
         return jsonify({"ok": False, "error": "No SteamGridDB API key set in settings."}), 400
 
-    data = request.get_json(silent=True)
-    if data is None:
+    if request.data:
+        data, err_resp = _get_json_dict()
+        if err_resp:
+            return err_resp
+    else:
         data = {}
-    elif not isinstance(data, dict):
-        return jsonify({"ok": False, "error": "Invalid JSON object payload"}), 400
     target_system = str(data.get("system") or "").strip()
     overwrite = bool(data.get("overwrite", False))
 
-    library = load_cached_library()
-    fetched, skipped, failed = 0, 0, 0
+    if not _batch_cover_lock.acquire(blocking=False):
+        return jsonify({"ok": False, "error": "A batch cover fetch is already running."}), 409
 
-    for sys_id, sys_data in library.items():
-        if target_system and target_system != "all" and sys_id != target_system:
-            continue
+    try:
+        # Snapshot targets under lock so network I/O never blocks or overwrites concurrent updates
+        targets = []
+        skipped = 0
+        with LIBRARY_LOCK:
+            library = load_cached_library()
+            for sys_id, sys_data in library.items():
+                if target_system and target_system != "all" and sys_id != target_system:
+                    continue
+                for game in sys_data.get("games", []):
+                    if game.get("cover") and not overwrite:
+                        skipped += 1
+                        continue
+                    targets.append((sys_id, game.get("filename", ""), game.get("title", ""), game.get("key", "")))
 
-        for game in sys_data["games"]:
-            if game["cover"] and not overwrite:
-                skipped += 1
-                continue
+        fetched, failed = 0, 0
+        updated_covers = {}
+        with requests.Session() as sess:
+            for sys_id, filename, title, raw_key in targets:
+                safe_key_name = secure_filename(raw_key)
+                if not safe_key_name:
+                    failed += 1
+                    continue
+                if fetch_one_cover(api_key, title, safe_key_name, session=sess):
+                    updated_covers[(sys_id, filename)] = f"/static/covers/{safe_key_name}.jpg"
+                    fetched += 1
+                else:
+                    failed += 1
 
-            safe_key_name = secure_filename(game['key'])
-            if not safe_key_name:
-                failed += 1
-                continue
+        if updated_covers:
+            with LIBRARY_LOCK:
+                current_library = load_cached_library()
+                for sys_id, sys_data in current_library.items():
+                    sys_games = sys_data.get("games", [])
+                    if any((sys_id, g.get("filename", "")) in updated_covers for g in sys_games):
+                        sys_data["games"] = [
+                            (dict(g, cover=updated_covers[(sys_id, g.get("filename", ""))]) if (sys_id, g.get("filename", "")) in updated_covers else g)
+                            for g in sys_games
+                        ]
+                save_library_cache(current_library)
 
-            success = fetch_one_cover(api_key, game['title'], safe_key_name)
-            if success:
-                game["cover"] = f"/static/covers/{safe_key_name}.jpg"
-                fetched += 1
-            else:
-                failed += 1
-
-    save_library_cache(library)
-    return jsonify({"ok": True, "fetched": fetched, "skipped": skipped, "failed": failed})
+        return jsonify({"ok": True, "fetched": fetched, "skipped": skipped, "failed": failed})
+    finally:
+        _batch_cover_lock.release()
 
 
 @app.route("/api/config", methods=["GET"])
@@ -2745,14 +3059,19 @@ def api_get_config():
 
 @app.route("/api/config", methods=["POST"])
 def api_save_config():
-    global _library_cache, _config_cache, _config_mtime
+    global _library_cache, _config_cache, _config_mtime_ns
     try:
         data, err_resp = _get_json_dict()
         if err_resp:
             return err_resp
-        raw_yaml = data.get("raw_yaml", "")
+        raw_yaml = data.get("raw_yaml")
+        if raw_yaml is not None and not isinstance(raw_yaml, str):
+            return jsonify({"ok": False, "error": "raw_yaml must be a string."}), 400
         if not raw_yaml and "config" in data:
+            if not isinstance(data["config"], dict):
+                return jsonify({"ok": False, "error": "config must be an object."}), 400
             raw_yaml = yaml.dump(data["config"], sort_keys=False)
+        raw_yaml = raw_yaml or ""
 
         parsed = resilient_yaml_load(raw_yaml)
         if not isinstance(parsed, dict) or "systems" not in parsed:
@@ -2771,20 +3090,24 @@ def api_save_config():
             folder = sys_cfg.get("folder")
             if not folder:
                 errors.append(f"Console '{name}': ROM folder path is required.")
+            elif not isinstance(folder, (str, list)):
+                errors.append(f"Console '{name}': Folder path must be a string or list of paths.")
             else:
-                f_list = [folder] if isinstance(folder, str) else (folder if isinstance(folder, list) else [])
+                f_list = [folder] if isinstance(folder, str) else folder
+                if not f_list:
+                    errors.append(f"Console '{name}': ROM folder path is required.")
                 for f_item in f_list:
                     if not isinstance(f_item, str) or not f_item.strip() or "\0" in f_item:
                         errors.append(f"Console '{name}': Invalid folder path.")
                         break
-            command = sys_cfg.get("command", "")
-            if not command:
+            command = sys_cfg.get("command")
+            if not isinstance(command, str) or not command.strip():
                 errors.append(f"Console '{name}': Emulator launch command is required.")
             elif "{rom}" not in command:
                 errors.append(f"Console '{name}': Emulator command must include the '{{rom}}' token.")
             exts = sys_cfg.get("extensions")
-            if not exts:
-                errors.append(f"Console '{name}': At least one allowed file extension is required.")
+            if not isinstance(exts, list) or not exts or not all(isinstance(e, str) and e.strip() for e in exts):
+                errors.append(f"Console '{name}': At least one allowed file extension is required (list of strings).")
 
         if errors:
             return jsonify({"ok": False, "error": "Validation failed", "errors": errors}), 400
@@ -2792,12 +3115,12 @@ def api_save_config():
         with CONFIG_LOCK:
             _atomic_write_text(CONFIG_PATH, raw_yaml)
             _config_cache = None
-            _config_mtime = 0.0
+            _config_mtime_ns = 0
         with LIBRARY_LOCK:
             _library_cache = None
             library = scan_library()
             save_library_cache(library)
-        systems_order = list(systems.keys()) if isinstance(systems, dict) else []
+        systems_order = list(systems.keys())
         logging.info("Saved updated config.yaml and refreshed library")
         return jsonify({"ok": True, "config": parsed, "raw_yaml": raw_yaml, "library": library, "systems_order": systems_order})
     except Exception:
@@ -2816,94 +3139,128 @@ def api_logs():
     # Attempt to fetch from systemd journal if running as romcat.service on Linux
     if os.name != "nt" and shutil.which("journalctl"):
         try:
+            fetch_n = 250 if filter_query else lines_limit
+            cmd = ["journalctl", "--user", "-u", "romcat.service", "-n", str(fetch_n), "--no-pager"]
+            if _journal_clear_since is not None:
+                cmd.extend(["--since", f"@{int(_journal_clear_since)}"])
             proc = subprocess.run(
-                ["journalctl", "--user", "-u", "romcat.service", "-n", str(lines_limit), "--no-pager"],
+                cmd,
+                check=False,
                 capture_output=True,
                 text=True,
                 timeout=2,
             )
             if proc.returncode == 0 and proc.stdout.strip():
-                journal_lines = [line for line in proc.stdout.splitlines() if line.strip() and not line.startswith("-- Logs begin")]
+                journal_lines = [line for line in proc.stdout.splitlines() if line.strip() and not line.startswith("-- Logs begin") and not line.startswith("-- No entries --")]
                 if journal_lines:
                     logs = journal_lines
                     source = "systemd"
+            elif proc.returncode == 0 and _journal_clear_since is not None:
+                source = "systemd"
         except Exception:
             pass
 
-    # Fall back to in-memory buffer if journalctl didn't return any logs (e.g. standalone app, docker, or not running under systemd)
-    if not logs:
-        logs = list(LOG_BUFFER)[-lines_limit:]
+    # Fall back to in-memory buffer if journalctl is unavailable (standalone app, container, etc.)
+    if not logs and source != "systemd":
+        logs = list(LOG_BUFFER)
         source = "memory"
 
     if filter_query:
-        logs = [l for l in logs if filter_query in l.lower()]
+        logs = [line for line in logs if filter_query in line.lower()]
+    logs = logs[-lines_limit:]
 
     return jsonify({
         "ok": True,
         "logs": logs,
         "count": len(logs),
-        "source": source
+        "source": source,
     })
 
 
 @app.route("/api/logs/clear", methods=["POST"])
 def api_logs_clear():
+    global _journal_clear_since
     LOG_BUFFER.clear()
+    _journal_clear_since = time.time()
     return jsonify({"ok": True})
 
 
 def parse_version(v_str: str) -> tuple:
-    parts = []
+    """Parse semver-like tag into ((major, minor, patch, ...), is_final_release)."""
     clean = str(v_str or "").strip().lstrip("vV")
-    for chunk in clean.split("."):
-        digits = "".join(ch for ch in chunk if ch.isdigit())
-        parts.append(int(digits) if digits else 0)
-    return tuple(parts)
+    if not clean:
+        return ((0,), True)
+    base_and_build = clean.split("+", 1)[0]
+    if "-" in base_and_build:
+        core_part, _pre_part = base_and_build.split("-", 1)
+        is_final = False
+    else:
+        core_part = base_and_build
+        is_final = True
+    parts = []
+    for chunk in core_part.split("."):
+        m = re.match(r"^(\d+)", chunk.strip())
+        parts.append(int(m.group(1)) if m else 0)
+    return (tuple(parts), is_final)
+
+
+def _is_newer_version(candidate: str, current: str) -> bool:
+    cand_core, cand_final = parse_version(candidate)
+    curr_core, curr_final = parse_version(current)
+    max_len = max(len(cand_core), len(curr_core))
+    cand_pad = cand_core + (0,) * (max_len - len(cand_core))
+    curr_pad = curr_core + (0,) * (max_len - len(curr_core))
+    if cand_pad != curr_pad:
+        return cand_pad > curr_pad
+    return cand_final and not curr_final
 
 
 def get_update_status(force: bool = False) -> dict:
     now = time.time()
     cached = {}
-    if UPDATE_CACHE_PATH.exists():
-        try:
-            cached = json.loads(UPDATE_CACHE_PATH.read_text())
-        except Exception:
-            cached = {}
+    with UPDATE_LOCK:
+        if UPDATE_CACHE_PATH.exists():
+            try:
+                loaded = json.loads(UPDATE_CACHE_PATH.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict):
+                    cached = loaded
+            except Exception:
+                cached = {}
 
-    last_checked = cached.get("last_checked", 0)
-    # Check if we have valid cache within the 7-day interval and matching current version
-    if not force and (now - last_checked < UPDATE_CHECK_INTERVAL_SECONDS) and ("has_update" in cached) and (cached.get("current_version") == __version__):
-        return cached
+        last_checked = cached.get("last_checked", 0)
+        # Valid cache within the 1-hour interval and matching current version
+        if not force and (now - last_checked < UPDATE_CHECK_INTERVAL_SECONDS) and ("has_update" in cached) and (cached.get("current_version") == __version__):
+            return cached
 
-    # Query GitHub API
+    # Query GitHub API outside lock
     try:
         resp = requests.get(
             "https://api.github.com/repos/PlasmaDrifter/Emulator-Web-Catelog/releases/latest",
             headers={"User-Agent": f"ROMCat/{__version__}"},
-            timeout=5
+            timeout=5,
         )
         if resp.status_code == 200:
             rel = resp.json()
             tag = rel.get("tag_name", "")
             release_url = rel.get("html_url") or "https://github.com/PlasmaDrifter/Emulator-Web-Catelog/releases"
-            has_update = parse_version(tag) > parse_version(__version__) if tag else False
+            has_update = _is_newer_version(tag, __version__) if tag else False
             result = {
                 "ok": True,
                 "has_update": has_update,
                 "latest_version": tag,
                 "current_version": __version__,
                 "release_url": release_url,
-                "last_checked": now
+                "last_checked": now,
             }
-            try:
-                _atomic_write_text(UPDATE_CACHE_PATH, json.dumps(result, indent=2))
-            except Exception:
-                pass
+            with UPDATE_LOCK:
+                try:
+                    _atomic_write_text(UPDATE_CACHE_PATH, json.dumps(result, indent=2))
+                except OSError:
+                    pass
             return result
     except Exception as e:
         logging.debug(f"Update check failed: {e}")
 
-    # Return cached if available, otherwise return safe defaults
     if cached and "has_update" in cached:
         return cached
 
@@ -2913,7 +3270,7 @@ def get_update_status(force: bool = False) -> dict:
         "latest_version": f"v{__version__}",
         "current_version": __version__,
         "release_url": "https://github.com/PlasmaDrifter/Emulator-Web-Catelog/releases",
-        "last_checked": now
+        "last_checked": now,
     }
 
 
@@ -2922,7 +3279,7 @@ def api_status():
     return jsonify({
         "ok": True,
         "status": "ok",
-        "version": __version__
+        "version": __version__,
     })
 
 
@@ -2936,11 +3293,11 @@ def api_check_update():
         clean_t = target.strip()
         return jsonify({
             "ok": True,
-            "has_update": True,
+            "has_update": _is_newer_version(clean_t, __version__),
             "latest_version": clean_t,
             "current_version": __version__,
             "release_url": f"https://github.com/PlasmaDrifter/Emulator-Web-Catelog/releases/tag/{urllib.parse.quote(clean_t, safe='')}",
-            "last_checked": time.time()
+            "last_checked": time.time(),
         })
     force = request.args.get("force", "").lower() == "true"
     status = get_update_status(force=force)
@@ -2963,53 +3320,87 @@ def _safe_extract_tar(tar: tarfile.TarFile, extracted_dir: str):
     tar.extractall(path=extracted_dir, members=members)
 
 
+def _stream_download_to_file(url: str, dest_path: str, timeout: int = 60, max_bytes: int = 250 * 1024 * 1024):
+    """Stream an HTTPS release archive download to disk with a maximum size cap."""
+    with requests.get(url, headers={"User-Agent": f"ROMCat/{__version__}"}, timeout=timeout, stream=True) as resp:
+        if resp.status_code != 200:
+            raise RuntimeError(f"Release archive was not found on GitHub (HTTP {resp.status_code})")
+        total = 0
+        with open(dest_path, "wb") as f_out:
+            for chunk in resp.iter_content(chunk_size=131072):
+                if not chunk:
+                    continue
+                total += len(chunk)
+                if total > max_bytes:
+                    raise RuntimeError("Downloaded archive exceeded maximum allowed size.")
+                f_out.write(chunk)
+
+
 def apply_self_update(target_tag: str = "") -> dict:
     """
     Dual-mode updater:
     1. If .git directory exists, run git pull --ff-only.
     2. Otherwise, download release archive via HTTPS and extract safely into BASE_DIR.
     """
-    if target_tag and not _is_valid_release_tag(target_tag) and target_tag not in ("test", "vtest"):
+    if target_tag and not _is_valid_release_tag(target_tag):
         raise ValueError("Invalid target release tag format.")
 
+    allow_sim = os.environ.get("ROMCAT_ALLOW_UPDATE_SIM") == "1"
     repo_dir = BASE_DIR
-    try:
-        UPDATE_CACHE_PATH.unlink(missing_ok=True)
-    except Exception:
-        pass
+    with UPDATE_LOCK:
+        try:
+            UPDATE_CACHE_PATH.unlink(missing_ok=True)
+        except OSError:
+            pass
     is_git = (repo_dir / ".git").is_dir()
 
     if is_git:
-        # Development safeguard: if local working tree is dirty during testing, advance __version__ in place
-        status_check = subprocess.run(["git", "status", "--porcelain"], cwd=str(repo_dir), capture_output=True, text=True)
+        # Only fail/block on tracked modifications; untracked notes/configs do not conflict with pull
+        status_check = subprocess.run(
+            ["git", "status", "--porcelain", "-uno"],
+            check=False, cwd=str(repo_dir), capture_output=True, text=True, timeout=15,
+        )
         if status_check.stdout.strip():
-            raw_ver = target_tag.lstrip("vV") if target_tag and _is_valid_release_tag(target_tag) else "0.6.8"
-            new_ver = raw_ver if re.match(r"^\d+\.\d+\.\d+$", raw_ver) else "0.6.8"
-            server_file = repo_dir / "app.py"
-            content = server_file.read_text(encoding="utf-8")
-            content = re.sub(r'__version__ = "[^"]+"', f'__version__ = "{new_ver}"', content, count=1)
-            _atomic_write_text(server_file, content)
-            time.sleep(1.0)
-            return {"mode": "git-dev", "message": f"Updated to {new_ver} (development simulation mode)", "tag": new_ver}
+            if allow_sim:
+                raw_ver = target_tag.lstrip("vV") if target_tag and _is_valid_release_tag(target_tag) else __version__
+                new_ver = raw_ver if re.match(r"^\d+\.\d+\.\d+$", raw_ver) else __version__
+                server_file = repo_dir / "app.py"
+                content = server_file.read_text(encoding="utf-8")
+                content = re.sub(r'__version__ = "[^"]+"', f'__version__ = "{new_ver}"', content, count=1)
+                _atomic_write_text(server_file, content)
+                return {"mode": "git-dev", "message": f"Updated to {new_ver} (development simulation mode)", "tag": new_ver}
+            raise RuntimeError("Local tracked files have uncommitted changes. Commit or stash them before updating.")
 
         # Attempt standard fast-forward pull first
-        cmd = ["git", "pull", "--ff-only"]
-        res = subprocess.run(cmd, cwd=str(repo_dir), capture_output=True, text=True)
+        res = subprocess.run(
+            ["git", "pull", "--ff-only"],
+            check=False, cwd=str(repo_dir), capture_output=True, text=True, timeout=60,
+        )
         if res.returncode == 0:
             return {"mode": "git", "message": "Updated via git pull", "tag": target_tag or "latest"}
 
-        # Fast-forward failed (e.g. upstream history was rewritten, squashed, or force-pushed).
-        # Since working tree was verified clean above, safely fetch and reset to the remote tracking branch.
+        branch_proc = subprocess.run(
+            ["git", "rev-parse", "--abbrev-ref", "HEAD"],
+            check=False, cwd=str(repo_dir), capture_output=True, text=True, timeout=15,
+        )
+        current_branch = branch_proc.stdout.strip()
+        if not current_branch or current_branch == "HEAD":
+            raise RuntimeError("Repository is in detached HEAD state; checkout a branch before updating.")
+
+        # Fast-forward failed (e.g. upstream history was rewritten); tracked working tree was verified clean above
         logging.warning("git pull --ff-only failed; attempting git fetch and reset to remote branch")
-        fetch_res = subprocess.run(["git", "fetch", "--prune", "--tags", "origin"], cwd=str(repo_dir), capture_output=True, text=True)
+        fetch_res = subprocess.run(
+            ["git", "fetch", "--prune", "--tags", "origin"],
+            check=False, cwd=str(repo_dir), capture_output=True, text=True, timeout=60,
+        )
         if fetch_res.returncode != 0:
             err_msg = fetch_res.stderr.strip() or fetch_res.stdout.strip()
             raise RuntimeError(f"Git fetch failed: {err_msg}")
 
-        branch_proc = subprocess.run(["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=str(repo_dir), capture_output=True, text=True)
-        current_branch = branch_proc.stdout.strip() or "main"
-
-        reset_res = subprocess.run(["git", "reset", "--hard", f"origin/{current_branch}"], cwd=str(repo_dir), capture_output=True, text=True)
+        reset_res = subprocess.run(
+            ["git", "reset", "--hard", f"origin/{current_branch}"],
+            check=False, cwd=str(repo_dir), capture_output=True, text=True, timeout=60,
+        )
         if reset_res.returncode != 0:
             err_msg = reset_res.stderr.strip() or reset_res.stdout.strip()
             raise RuntimeError(f"Git reset to origin/{current_branch} failed: {err_msg}")
@@ -3023,54 +3414,69 @@ def apply_self_update(target_tag: str = "") -> dict:
         if not target_tag or not _is_valid_release_tag(target_tag):
             raise RuntimeError("Could not determine valid latest release tag from GitHub.")
 
-    # Simulation / test-mode safeguard for test environments
-    if "test" in str(BASE_DIR).lower() or target_tag in ("v0.6.8", "0.6.8", "test", "vtest") or (hasattr(request, "args") and request.args.get("simulate") == "true"):
-        raw_ver = target_tag.lstrip("vV") if target_tag and _is_valid_release_tag(target_tag) else "0.6.8"
-        new_ver = raw_ver if re.match(r"^\d+\.\d+\.\d+$", raw_ver) else "0.6.8"
+    if allow_sim and not getattr(sys, "frozen", False):
+        raw_ver = target_tag.lstrip("vV")
+        new_ver = raw_ver if re.match(r"^\d+\.\d+\.\d+$", raw_ver) else __version__
         server_file = BASE_DIR / "app.py"
-        content = server_file.read_text(encoding="utf-8")
-        content = re.sub(r'__version__ = "[^"]+"', f'__version__ = "{new_ver}"', content, count=1)
-        _atomic_write_text(server_file, content)
-        time.sleep(1.0)
-        return {"mode": "archive-sim", "message": f"Updated to {new_ver} (simulated update)", "tag": new_ver}
+        if server_file.is_file():
+            content = server_file.read_text(encoding="utf-8")
+            content = re.sub(r'__version__ = "[^"]+"', f'__version__ = "{new_ver}"', content, count=1)
+            _atomic_write_text(server_file, content)
+            return {"mode": "archive-sim", "message": f"Updated to {new_ver} (simulated update)", "tag": new_ver}
 
     clean_tag = target_tag if target_tag.startswith("v") else f"v{target_tag}"
     encoded_tag = urllib.parse.quote(clean_tag, safe="")
 
     if getattr(sys, "frozen", False):
-        binary_archive_url = f"https://github.com/PlasmaDrifter/Emulator-Web-Catelog/releases/download/{encoded_tag}/ROMCat-{encoded_tag}-linux-x86_64.tar.gz"
+        target_exe = Path(sys.executable).resolve()
+        temp_backup = target_exe.with_suffix(".old")
         with tempfile.TemporaryDirectory() as tmp_dir:
-            archive_file = os.path.join(tmp_dir, "release.tar.gz")
             extracted_dir = os.path.join(tmp_dir, "extracted")
             os.makedirs(extracted_dir, exist_ok=True)
+            if os.name == "nt":
+                binary_archive_url = f"https://github.com/PlasmaDrifter/Emulator-Web-Catelog/releases/download/{encoded_tag}/ROMCat-{encoded_tag}-windows-x64.zip"
+                archive_file = os.path.join(tmp_dir, "release.zip")
+                _stream_download_to_file(binary_archive_url, archive_file, timeout=60)
+                with zipfile.ZipFile(archive_file, "r") as zf:
+                    exe_member = next((m for m in zf.namelist() if Path(m).name == "ROMCat.exe"), None)
+                    if not exe_member:
+                        raise RuntimeError("Downloaded archive did not contain ROMCat.exe.")
+                    new_exe = os.path.join(extracted_dir, "ROMCat.exe")
+                    with zf.open(exe_member) as src_f, open(new_exe, "wb") as dst_f:
+                        shutil.copyfileobj(src_f, dst_f)
+            else:
+                binary_archive_url = f"https://github.com/PlasmaDrifter/Emulator-Web-Catelog/releases/download/{encoded_tag}/ROMCat-{encoded_tag}-linux-x86_64.tar.gz"
+                archive_file = os.path.join(tmp_dir, "release.tar.gz")
+                _stream_download_to_file(binary_archive_url, archive_file, timeout=60)
+                with tarfile.open(archive_file, "r:gz") as tar:
+                    _safe_extract_tar(tar, extracted_dir)
+                new_exe = os.path.join(extracted_dir, "ROMCat")
+                if not os.path.exists(new_exe):
+                    raise RuntimeError("Downloaded archive did not contain ROMCat binary.")
 
-            resp = requests.get(binary_archive_url, headers={"User-Agent": f"ROMCat/{__version__}"}, timeout=60)
-            if resp.status_code != 200:
-                raise RuntimeError(f"Standalone binary release for {clean_tag} was not found on GitHub (HTTP {resp.status_code})")
-
-            with open(archive_file, "wb") as f_out:
-                f_out.write(resp.content)
-
-            with tarfile.open(archive_file, "r:gz") as tar:
-                _safe_extract_tar(tar, extracted_dir)
-
-            new_exe = os.path.join(extracted_dir, "ROMCat")
-            if not os.path.exists(new_exe):
-                raise RuntimeError("Downloaded archive did not contain ROMCat binary.")
-
-            target_exe = Path(sys.executable).resolve()
-            temp_backup = target_exe.with_suffix(".old")
+            moved_backup = False
             try:
                 target_exe.rename(temp_backup)
-            except Exception:
+                moved_backup = True
+            except OSError:
                 target_exe.unlink(missing_ok=True)
 
-            shutil.copy2(new_exe, target_exe)
-            os.chmod(target_exe, 0o755)
             try:
-                temp_backup.unlink(missing_ok=True)
+                shutil.copy2(new_exe, target_exe)
+                if os.name != "nt":
+                    os.chmod(target_exe, 0o755)
             except Exception:
-                pass
+                if moved_backup and temp_backup.exists():
+                    try:
+                        temp_backup.rename(target_exe)
+                    except OSError:
+                        pass
+                raise
+            if moved_backup:
+                try:
+                    temp_backup.unlink(missing_ok=True)
+                except OSError:
+                    pass
 
             return {"mode": "standalone-binary", "message": f"Updated standalone binary to {target_tag}", "tag": target_tag}
 
@@ -3081,12 +3487,7 @@ def apply_self_update(target_tag: str = "") -> dict:
         extracted_dir = os.path.join(tmp_dir, "extracted")
         os.makedirs(extracted_dir, exist_ok=True)
 
-        resp = requests.get(archive_url, headers={"User-Agent": f"ROMCat/{__version__}"}, timeout=30)
-        if resp.status_code != 200:
-            raise RuntimeError(f"Release archive for {clean_tag} was not found on GitHub (HTTP {resp.status_code})")
-
-        with open(archive_file, "wb") as f_out:
-            f_out.write(resp.content)
+        _stream_download_to_file(archive_url, archive_file, timeout=60)
 
         with tarfile.open(archive_file, "r:gz") as tar:
             _safe_extract_tar(tar, extracted_dir)
@@ -3113,25 +3514,31 @@ def trigger_server_restart():
     """Restarts the running server in-place or via systemd on a background thread."""
     def _restart():
         time.sleep(1.0)
-        # Check if running under systemd user unit (only if running as the primary service on port 8420)
-        is_service = ("--port" not in sys.argv and os.environ.get("PORT", "8420") == "8420" and "test" not in str(BASE_DIR).lower())
+        has_port_arg = any(a == "--port" or a.startswith("--port=") for a in sys.argv)
+        is_service = (not has_port_arg and os.environ.get("PORT", "8420") == "8420" and "test" not in str(BASE_DIR).lower() and not getattr(sys, "frozen", False))
         if is_service and os.name != "nt" and shutil.which("systemctl"):
             try:
                 check = subprocess.run(
                     ["systemctl", "--user", "is-active", "romcat.service"],
+                    check=False,
                     capture_output=True,
                     text=True,
-                    timeout=2
+                    timeout=2,
                 )
                 if check.returncode == 0 and "active" in check.stdout:
-                    subprocess.run(["systemctl", "--user", "restart", "romcat.service"], timeout=5)
+                    subprocess.run(["systemctl", "--user", "restart", "romcat.service"], check=False, timeout=5)
                     return
             except Exception:
                 pass
-        # Fallback to in-place execv (for test environments and standalone CLI runs)
-        cmd_args = [sys.executable] + sys.argv
-        if "--port" not in sys.argv and "PORT" in os.environ:
+
+        extra_args = sys.argv[1:] if getattr(sys, "frozen", False) else sys.argv
+        cmd_args = [sys.executable] + extra_args
+        if not has_port_arg and "PORT" in os.environ:
             cmd_args += ["--port", str(os.environ["PORT"])]
+
+        if os.name == "nt":
+            subprocess.Popen(cmd_args, close_fds=True)
+            os._exit(0)
 
         # Close all open file descriptors >= 3 so listening sockets are released immediately
         try:
@@ -3160,7 +3567,7 @@ def api_apply_update():
             target = body.get("target")
 
     if target:
-        if not _is_valid_release_tag(str(target)) and str(target) not in ("test", "vtest"):
+        if not _is_valid_release_tag(str(target)):
             return jsonify({"ok": False, "error": "Invalid target release tag format."}), 400
         latest_ver = str(target).strip()
     else:
@@ -3169,9 +3576,9 @@ def api_apply_update():
 
     try:
         result = apply_self_update(target_tag=latest_ver)
-    except Exception:
+    except Exception as exc:
         logging.exception("Self-update failed")
-        return jsonify({"ok": False, "error": "Self-update failed. Check application logs for details."}), 500
+        return jsonify({"ok": False, "error": str(exc) if isinstance(exc, RuntimeError) else "Self-update failed. Check application logs for details."}), 500
 
     trigger_server_restart()
     return jsonify({
@@ -3179,7 +3586,7 @@ def api_apply_update():
         "status": "restarting",
         "new_version": latest_ver,
         "mode": result.get("mode"),
-        "message": result.get("message")
+        "message": result.get("message"),
     })
 
 
@@ -3207,33 +3614,46 @@ _icon_file_cache = {}
 
 @app.route('/static/icons/<path:filename>')
 def serve_icons(filename):
-    clean_parts = [secure_filename(p) for p in Path(filename).parts if p and p not in ('.', '..')]
-    if not clean_parts:
+    unquoted = urllib.parse.unquote(filename).split("?", 1)[0]
+    if "\\" in unquoted or "\0" in unquoted:
         return jsonify({"error": "Icon not found"}), 404
-    clean_rel = os.path.join(*clean_parts)
+    raw_parts = [p for p in Path(unquoted).parts if p and p not in ('.', '..')]
+    if not raw_parts:
+        return jsonify({"error": "Icon not found"}), 404
+    clean_parts = [secure_filename(p) for p in raw_parts if secure_filename(p)]
 
     icons_dir = (BASE_DIR / "static" / "icons").resolve()
     bundled_icons = (BUNDLE_DIR / "static" / "icons").resolve()
+    search_bases = [icons_dir] if icons_dir == bundled_icons else [icons_dir, bundled_icons]
 
-    # 1. Direct path check in BASE_DIR
-    target = safe_join(str(icons_dir), clean_rel)
-    if target and os.path.isfile(target):
-        return send_from_directory(icons_dir, clean_rel)
+    # 1. Direct safe path check (supports filenames with spaces and original casing)
+    raw_rel = os.path.join(*raw_parts)
+    for base in search_bases:
+        target = safe_join(str(base), raw_rel)
+        if target and os.path.isfile(target):
+            return send_from_directory(base, raw_rel)
 
-    # 2. Direct path check in BUNDLE_DIR
-    bundled_target = safe_join(str(bundled_icons), clean_rel)
-    if bundled_target and os.path.isfile(bundled_target):
-        return send_from_directory(bundled_icons, clean_rel)
+    # 2. Sanitized filename fallback
+    if clean_parts:
+        clean_rel = os.path.join(*clean_parts)
+        for base in search_bases:
+            target = safe_join(str(base), clean_rel)
+            if target and os.path.isfile(target):
+                return send_from_directory(base, clean_rel)
 
-    # 3. Check memory cache for previously resolved fallback
-    base_name = clean_parts[-1]
+    # 3. Check memory cache (validating cached target still exists)
+    base_name = raw_parts[-1]
     with ICON_CACHE_LOCK:
-        if base_name in _icon_file_cache:
-            cached_base, cached_rel = _icon_file_cache[base_name]
-            return send_from_directory(cached_base, cached_rel)
+        cached = _icon_file_cache.get(base_name)
+        if cached:
+            cached_base, cached_rel = cached
+            cached_full = safe_join(str(cached_base), cached_rel)
+            if cached_full and os.path.isfile(cached_full):
+                return send_from_directory(cached_base, cached_rel)
+            _icon_file_cache.pop(base_name, None)
 
-    # 4. Fallback: filename might be flat / legacy e.g. "nintendo-nes.svg"
-    for base in [icons_dir, bundled_icons]:
+    # 4. Fallback: filename might be flat / legacy or differ in folder case
+    for base in search_bases:
         if base.exists():
             for p in base.rglob(base_name):
                 if p.is_file():
@@ -3251,7 +3671,10 @@ def serve_icons(filename):
 
 @app.after_request
 def add_cache_headers(response):
-    if request.path.startswith('/static/'):
+    if request.path.startswith('/static/covers/') or request.path.startswith('/static/icons/'):
+        # Revalidate mutable user assets (ETag makes unchanged responses 304)
+        response.headers['Cache-Control'] = 'public, max-age=0, must-revalidate'
+    elif request.path.startswith('/static/'):
         response.headers['Cache-Control'] = 'public, max-age=31536000, immutable'
     else:
         response.headers['Cache-Control'] = 'no-store, no-cache, must-revalidate, max-age=0'
@@ -3278,7 +3701,7 @@ def add_cache_headers(response):
 if __name__ == "__main__":
     import argparse
     parser = argparse.ArgumentParser(description="ROMcat server")
-    parser.add_argument("--port", type=int, default=int(os.environ.get("PORT", 8420)), help="Port to run on")
+    parser.add_argument("--port", type=int, default=int(os.environ.get("PORT", "8420")), help="Port to run on")
     parser.add_argument("--host", type=str, default=os.environ.get("ROMCAT_HOST", "127.0.0.1"), help="Host interface to bind to")
     args, _ = parser.parse_known_args()
     app.run(host=args.host, port=args.port, debug=False)

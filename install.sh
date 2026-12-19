@@ -101,7 +101,7 @@ Type=Application
 Name=ROMcat
 GenericName=ROM Library & Game Launcher
 Comment=Retro and modern emulator web catalog and launcher
-Exec=${REPO_DIR}/romcat.sh launch
+Exec="${REPO_DIR}/romcat.sh" launch
 Icon=romcat
 Terminal=false
 Categories=Game;Emulator;
@@ -113,7 +113,7 @@ chmod 644 "${DESKTOP_DIR}/romcat.desktop"
 echo "Installed desktop launcher: ${DESKTOP_DIR}/romcat.desktop"
 
 # 8. Detect Python interpreter for systemd service
-PYTHON_BIN="$(which python3)"
+PYTHON_BIN="$(command -v python3)"
 if [ -f "${REPO_DIR}/venv/bin/python3" ]; then
     PYTHON_BIN="${REPO_DIR}/venv/bin/python3"
 fi
@@ -127,7 +127,7 @@ After=network.target
 [Service]
 Type=simple
 WorkingDirectory=${REPO_DIR}
-ExecStart=${PYTHON_BIN} ${REPO_DIR}/app.py
+ExecStart="${PYTHON_BIN}" "${REPO_DIR}/app.py"
 Restart=on-failure
 RestartSec=3
 

@@ -47,7 +47,7 @@ ensure_server() {
     fi
 
     echo "Starting ROMcat server on port ${PORT}..."
-    nohup "${python_bin}" "${SCRIPT_DIR}/app.py" >/dev/null 2>&1 &
+    nohup "${python_bin}" "${SCRIPT_DIR}/app.py" --port "${PORT}" >/dev/null 2>&1 &
     wait_for_server
 }
 
@@ -59,6 +59,12 @@ open_browser() {
     else
         echo "Open your browser to: ${URL}"
     fi
+}
+
+stop_standalone_processes() {
+    local pattern_escaped
+    pattern_escaped="$(printf '%s' "${SCRIPT_DIR}/app.py" | sed 's/[][\\.^$*+?(){}|]/\\&/g')"
+    pkill -f "python[0-9.]*[[:space:]]+${pattern_escaped}([[:space:]]|$)" 2>/dev/null || true
 }
 
 case "${ACTION}" in
@@ -87,7 +93,7 @@ case "${ACTION}" in
             echo "Stopping ROMcat systemd service..."
             systemctl --user stop romcat.service
         fi
-        pkill -f "${SCRIPT_DIR}/app.py" 2>/dev/null || true
+        stop_standalone_processes
         echo "ROMcat server stopped."
         ;;
     restart)
@@ -96,7 +102,7 @@ case "${ACTION}" in
             systemctl --user restart romcat.service
             wait_for_server
         else
-            pkill -f "${SCRIPT_DIR}/app.py" 2>/dev/null || true
+            stop_standalone_processes
             sleep 1
             ensure_server
         fi

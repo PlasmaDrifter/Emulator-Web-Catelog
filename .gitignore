@@ -8,6 +8,7 @@ venv/
 *.log
 static/covers/*
 !static/covers/.gitkeep
+static/icons/custom/*
 
 # User-specific runtime data and configs
 config.yaml

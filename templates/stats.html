@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>{{ settings.title }} - Play Time Statistics</title>
 <link rel="icon" id="faviconLink" href="{{ settings.icon or '/static/favicon.png' }}">
-<link rel="stylesheet" href="/static/css/style.css?v=7.30">
+<link rel="stylesheet" href="/static/css/style.css?v={{ style_version }}">
 <style id="themeStyle">
   :root {
     --bg-body: {{ settings.theme.bg_body }};
@@ -17,18 +17,14 @@
     --text-primary: {{ settings.theme.text_primary }};
     --text-muted: {{ settings.theme.text_muted }};
     --accent-color: {{ settings.theme.accent_color }};
-    --tab-active-bg: {{ settings.theme.tab_active_bg }};
+    --accent-contrast: {{ settings.theme.accent_contrast or '#ffffff' }};
     --tab-active-text: {{ settings.theme.tab_active_text }};
-    --card-title-size: {{ settings.theme.card_title_size }};
-    --card-title-color: {{ settings.theme.card_title_color }};
-    --card-title-weight: {{ settings.theme.card_title_weight }};
     --btn-hover-bg: {{ settings.theme.btn_hover_bg or '#343a46' }};
     --playing-color: {{ settings.theme.playing_color or '#10b981' }};
     --badge-update-color: {{ settings.theme.badge_update_color or '#ef4444' }};
     --hide-btn-color: {{ settings.theme.hide_btn_color or '#ff3333' }};
     --unhide-btn-color: {{ settings.theme.unhide_btn_color or '#4ade80' }};
   }
-
 </style>
 </head>
 <body class="stats-page-body">
@@ -144,7 +140,7 @@
       <!-- Pagination / Expand Container -->
       <div id="statsMoreContainer" class="stats-more-container hidden">
         <button type="button" id="btnStatsShowMore" class="btn-secondary stats-more-btn">Show More</button>
-        <span id="statsLimitNote" class="stats-limit-note hidden">Showing top 50 games</span>
+        <span id="statsLimitNote" class="stats-limit-note hidden"></span>
       </div>
     </section>
   </div>
@@ -169,13 +165,13 @@
   <div class="stats-modal-dialog">
     <div class="stats-modal-header">
       <div class="stats-modal-identity">
-        <div class="stats-modal-cover-wrap">
-          <img id="statsModalCover" src="" alt="" class="stats-modal-cover">
+        <div class="stats-modal-cover-wrap" id="statsModalCoverWrap">
+          <img id="statsModalCover" alt="" class="stats-modal-cover">
         </div>
         <div class="stats-modal-titles">
           <div class="stats-modal-badge-row">
-            <span id="statsModalSysBadge" class="stats-sys-badge">
-              <img id="statsModalSysIcon" class="stats-badge-icon" src="" alt="">
+            <span id="statsModalSysBadge" class="stats-sys-badge" role="button" tabindex="0">
+              <img id="statsModalSysIcon" class="stats-badge-icon" alt="">
               <span id="statsModalSysName"></span>
             </span>
             <span id="statsModalPlatformShare" class="stats-modal-tag"></span>
@@ -224,10 +220,10 @@
             <span id="statsModalChartHeading">Playtime Activity</span>
           </div>
           <div class="stats-modal-timeframe-selector" id="statsModalTimeframeSelector" role="tablist">
-            <button type="button" class="stats-timeframe-btn" data-timeframe="7d">7 Days</button>
-            <button type="button" class="stats-timeframe-btn active" data-timeframe="14d">14 Days</button>
-            <button type="button" class="stats-timeframe-btn" data-timeframe="30d">30 Days</button>
-            <button type="button" class="stats-timeframe-btn" data-timeframe="1y">1 Year</button>
+            <button type="button" class="stats-timeframe-btn" role="tab" aria-selected="false" data-timeframe="7d">7 Days</button>
+            <button type="button" class="stats-timeframe-btn active" role="tab" aria-selected="true" data-timeframe="14d">14 Days</button>
+            <button type="button" class="stats-timeframe-btn" role="tab" aria-selected="false" data-timeframe="30d">30 Days</button>
+            <button type="button" class="stats-timeframe-btn" role="tab" aria-selected="false" data-timeframe="1y">1 Year</button>
           </div>
         </div>
         <div class="stats-modal-chart-container" id="statsModalChartContainer">
@@ -260,7 +256,7 @@
 
     <div class="stats-modal-footer">
       <div class="stats-modal-footer-left">
-        <button type="button" class="btn-secondary danger" id="statsModalResetBtn">
+        <button type="button" class="btn-danger" id="statsModalResetBtn">
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path><path d="M3 3v5h5"></path></svg>
           Reset Stats
         </button>
@@ -282,60 +278,79 @@ const tabIconsOverrides = {{ settings.tab_icons | tojson if settings.tab_icons e
 const CONSOLE_ICON_MAP = [
   // Nintendo
   { pattern: /switch\s*2/i, src: '/static/icons/switch2/nintendo-switch-2.svg' },
-  { pattern: /switch/i, src: '/static/icons/nintendo-switch.svg' },
-  { pattern: /wii\s*u/i, src: '/static/icons/nintendo-wiiu.svg' },
-  { pattern: /wii/i, src: '/static/icons/nintendo-wii.svg' },
-  { pattern: /gamecube|ngc|\bgc\b/i, src: '/static/icons/nintendo-gamecube.svg' },
-  { pattern: /n64|nintendo\s*64/i, src: '/static/icons/nintendo-n64.svg?v=2' },
-  { pattern: /snes|super\s*nintendo|sfc|super\s*famicom/i, src: '/static/icons/nintendo-snes.svg' },
-  { pattern: /nes|famicom/i, src: '/static/icons/nintendo-nes.svg' },
-  { pattern: /gba|game\s*boy\s*advance/i, src: '/static/icons/nintendo-gba.svg' },
-  { pattern: /gbc|game\s*boy\s*color/i, src: '/static/icons/nintendo-gameboy.svg' },
-  { pattern: /game\s*boy|\bgb\b/i, src: '/static/icons/nintendo-gameboy.svg' },
-  { pattern: /3ds/i, src: '/static/icons/nintendo-3ds.svg' },
-  { pattern: /nds|nintendo\s*ds|\bds\b/i, src: '/static/icons/nintendo-ds.svg' },
-  // PlayStation
-  { pattern: /ps5|playstation\s*5/i, src: '/static/icons/playstation-ps5.svg' },
-  { pattern: /ps4|playstation\s*4/i, src: '/static/icons/playstation-ps4.svg' },
-  { pattern: /ps3|playstation\s*3/i, src: '/static/icons/playstation-ps3.svg' },
-  { pattern: /ps2|playstation\s*2/i, src: '/static/icons/playstation-ps2.svg' },
-  { pattern: /ps1|psx|playstation\s*1|playstation/i, src: '/static/icons/playstation-ps1.svg' },
-  { pattern: /psp|playstation\s*portable/i, src: '/static/icons/playstation-psp.svg' },
-  { pattern: /psvita|vita/i, src: '/static/icons/playstation-psvita.svg' },
+  { pattern: /switch/i, src: '/static/icons/switch/nintendo-switch.svg' },
+  { pattern: /wii\s*u/i, src: '/static/icons/wiiu/nintendo-wiiu.svg' },
+  { pattern: /wii/i, src: '/static/icons/wii/nintendo-wii.svg' },
+  { pattern: /gamecube|ngc|\bgc\b/i, src: '/static/icons/gamecube/nintendo-gamecube.svg' },
+  { pattern: /n64|nintendo\s*64/i, src: '/static/icons/n64/nintendo-n64.svg' },
+  { pattern: /snes|super\s*nintendo|\bsfc\b|super\s*famicom/i, src: '/static/icons/snes/nintendo-snes.svg' },
+  { pattern: /\bnes\b|famicom/i, src: '/static/icons/nes/nintendo-nes.svg' },
+  { pattern: /gba|game\s*boy\s*advance/i, src: '/static/icons/gba/nintendo-gba.svg' },
+  { pattern: /gbc|game\s*boy\s*color/i, src: '/static/icons/gameboy/nintendo-gameboy.svg' },
+  { pattern: /game\s*boy|\bgb\b/i, src: '/static/icons/gameboy/nintendo-gameboy.svg' },
+  { pattern: /3ds/i, src: '/static/icons/3ds/nintendo-3ds.svg' },
+  { pattern: /nds|nintendo\s*ds|\bds\b/i, src: '/static/icons/ds/nintendo-ds.svg' },
+  // PlayStation (specific handhelds before generic playstation fallback)
+  { pattern: /ps5|playstation\s*5/i, src: '/static/icons/ps5/playstation-ps5.svg' },
+  { pattern: /ps4|playstation\s*4/i, src: '/static/icons/ps4/playstation-ps4.svg' },
+  { pattern: /ps3|playstation\s*3/i, src: '/static/icons/ps3/playstation-ps3.svg' },
+  { pattern: /ps2|playstation\s*2/i, src: '/static/icons/ps2/playstation-ps2.svg' },
+  { pattern: /psp|playstation\s*portable/i, src: '/static/icons/psp/playstation-psp.svg' },
+  { pattern: /psvita|playstation\s*vita|\bvita\b/i, src: '/static/icons/psvita/playstation-psvita.svg' },
+  { pattern: /ps1|psx|playstation\s*1|playstation/i, src: '/static/icons/ps1/playstation-ps1.svg' },
   // Xbox
-  { pattern: /xbox\s*360|x360/i, src: '/static/icons/xbox-360.svg' },
-  { pattern: /xbox\s*one|xbone/i, src: '/static/icons/xbox-one.svg' },
-  { pattern: /series\s*[xs]|xbox\s*series/i, src: '/static/icons/xbox-series.svg' },
-  { pattern: /xbox/i, src: '/static/icons/xbox-original.svg' },
+  { pattern: /xbox\s*360|x360/i, src: '/static/icons/xbox360/xbox-360.svg' },
+  { pattern: /xbox\s*one|xbone/i, src: '/static/icons/xboxone/xbox-one.svg' },
+  { pattern: /series\s*[xs]|xbox\s*series/i, src: '/static/icons/xboxseries/xbox-series.svg' },
+  { pattern: /xbox/i, src: '/static/icons/xbox/xbox-original.svg' },
   // Sega
-  { pattern: /dreamcast|\bdc\b/i, src: '/static/icons/sega-dreamcast.svg' },
-  { pattern: /saturn/i, src: '/static/icons/sega-saturn.svg' },
-  { pattern: /genesis|mega\s*drive|\bmd\b/i, src: '/static/icons/sega-genesis.svg' },
-  { pattern: /master\s*system|\bsms\b/i, src: '/static/icons/sega-master-system.svg' },
-  { pattern: /sega\s*cd|mega\s*cd/i, src: '/static/icons/sega-cd.svg' },
-  { pattern: /32x|sega\s*32x/i, src: '/static/icons/sega-32x.svg' },
-  { pattern: /game\s*gear|\bgg\b/i, src: '/static/icons/sega-gamegear.svg' },
-  { pattern: /sega/i, src: '/static/icons/sega-genesis.svg' },
+  { pattern: /dreamcast|\bdc\b/i, src: '/static/icons/dreamcast/sega-dreamcast.svg' },
+  { pattern: /saturn/i, src: '/static/icons/saturn/sega-saturn.svg' },
+  { pattern: /genesis|mega\s*drive|\bmd\b/i, src: '/static/icons/genesis/sega-genesis.svg' },
+  { pattern: /master\s*system|\bsms\b/i, src: '/static/icons/mastersystem/sega-master-system.svg' },
+  { pattern: /sega\s*cd|mega\s*cd/i, src: '/static/icons/segacd/sega-cd.svg' },
+  { pattern: /32x|sega\s*32x/i, src: '/static/icons/sega32x/sega-32x.svg' },
+  { pattern: /game\s*gear|\bgg\b/i, src: '/static/icons/gamegear/sega-gamegear.svg' },
+  { pattern: /sega/i, src: '/static/icons/genesis/sega-genesis.svg' },
   // Atari
-  { pattern: /2600|atari\s*2600/i, src: '/static/icons/atari-2600.svg' },
-  { pattern: /5200|atari\s*5200/i, src: '/static/icons/atari-5200.svg' },
-  { pattern: /7800|atari\s*7800/i, src: '/static/icons/atari-7800.svg' },
-  { pattern: /lynx|atari\s*lynx/i, src: '/static/icons/atari-lynx.svg' },
-  { pattern: /jaguar|atari\s*jaguar/i, src: '/static/icons/atari-jaguar.svg' },
-  { pattern: /atari/i, src: '/static/icons/atari-2600.svg' },
+  { pattern: /2600|atari\s*2600/i, src: '/static/icons/atari2600/atari-2600.svg' },
+  { pattern: /5200|atari\s*5200/i, src: '/static/icons/atari5200/atari-5200.svg' },
+  { pattern: /7800|atari\s*7800/i, src: '/static/icons/atari7800/atari-7800.svg' },
+  { pattern: /lynx|atari\s*lynx/i, src: '/static/icons/atarilynx/atari-lynx.svg' },
+  { pattern: /jaguar|atari\s*jaguar/i, src: '/static/icons/atarijaguar/atari-jaguar.svg' },
+  { pattern: /atari/i, src: '/static/icons/atari2600/atari-2600.svg' },
   // Commodore
-  { pattern: /c64|commodore\s*64/i, src: '/static/icons/commodore-64.svg' },
-  { pattern: /amiga/i, src: '/static/icons/commodore-amiga.svg' },
-  { pattern: /vic20|vic-20/i, src: '/static/icons/commodore-vic20.svg' },
-  { pattern: /commodore/i, src: '/static/icons/commodore-64.svg' },
+  { pattern: /c64|commodore\s*64/i, src: '/static/icons/c64/commodore-64.svg' },
+  { pattern: /amiga/i, src: '/static/icons/amiga/commodore-amiga.svg' },
+  { pattern: /vic20|vic-20/i, src: '/static/icons/vic20/commodore-vic20.svg' },
+  { pattern: /commodore/i, src: '/static/icons/c64/commodore-64.svg' },
   // Arcade / Retro
-  { pattern: /neogeo|neo-geo|mvs|aes/i, src: '/static/icons/neogeo.svg' },
-  { pattern: /arcade|mame|fbneo|fba/i, src: '/static/icons/retro-arcade.svg' }
+  { pattern: /neogeo|neo-geo|\b(mvs|aes)\b/i, src: '/static/icons/neogeo/neogeo.svg' },
+  { pattern: /arcade|mame|fbneo|\bfba\b/i, src: '/static/icons/arcade/retro-arcade.svg' }
 ];
 
+function safeAssetUrl(rawUrl) {
+  if (typeof rawUrl !== 'string') return '';
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return '';
+  const normalized = trimmed.replace(/[\s\x00-\x1f]+/g, '').toLowerCase();
+  if (normalized.startsWith('/static/')) {
+    if (trimmed.split('/').includes('..')) return '';
+    return encodeURI(trimmed);
+  }
+  try {
+    const parsed = new URL(trimmed, window.location.origin);
+    if (parsed.protocol === 'https:') {
+      return parsed.href;
+    }
+  } catch (e) {}
+  return '';
+}
+
 function getConsoleIconSrc(sysId, sysName) {
-  if (typeof tabIconsOverrides === 'object' && tabIconsOverrides && tabIconsOverrides[sysId]) {
-    return encodeURI(tabIconsOverrides[sysId]);
+  if (typeof tabIconsOverrides === 'object' && tabIconsOverrides && Object.hasOwn(tabIconsOverrides, sysId) && tabIconsOverrides[sysId]) {
+    const safeOverride = safeAssetUrl(tabIconsOverrides[sysId]);
+    if (safeOverride) return safeOverride;
   }
   const text = (sysId + ' ' + (sysName || '')).trim();
   for (const item of CONSOLE_ICON_MAP) {
@@ -427,30 +442,34 @@ function renderPlayedGamesList() {
   const currentLimit = getCategoryLimit(currentStatsCategory);
   const visibleGames = filtered.slice(0, currentLimit);
 
+  let lastFilteredCount = filtered.length;
+  topContainer.dataset.totalFiltered = String(lastFilteredCount);
   topContainer.innerHTML = visibleGames.map((g, idx) => {
     const iconSrc = getConsoleIconSrc(g.system, g.system_name);
+    const coverSrc = safeAssetUrl(g.cover);
+    const playCount = Number(g.play_count ?? 0);
     return `
       <div class="stats-game-card" data-system="${escapeHtml(g.system)}" data-filename="${escapeHtml(g.filename)}" data-path="${escapeHtml(g.path || '')}" data-title="${escapeHtml(g.title)}" data-game-key="${escapeHtml(g.game_key)}" tabindex="0" role="button" aria-label="View play statistics for ${escapeHtml(g.title)}">
         <span class="stats-game-rank">#${idx + 1}</span>
         <div class="stats-game-cover-wrap">
-          ${g.cover ? `<img src="${escapeHtml(g.cover)}" alt="" loading="lazy">` : '<div class="stats-cover-placeholder"></div>'}
+          ${coverSrc ? `<img src="${escapeHtml(coverSrc)}" alt="" loading="lazy">` : '<div class="stats-cover-placeholder"></div>'}
         </div>
         <div class="stats-game-meta">
           <div class="stats-game-title" title="${escapeHtml(g.title)}">${escapeHtml(g.title)}</div>
           <div class="stats-game-tags">
             <span class="stats-sys-badge" data-category="${escapeHtml(g.system)}" role="button" tabindex="0">
-              <img src="${encodeURI(iconSrc)}" class="stats-badge-icon" alt="">
+              <img src="${escapeHtml(iconSrc)}" class="stats-badge-icon" alt="">
               ${escapeHtml(g.system_name || g.system)}
             </span>
             <span class="stats-metric-tag">
               <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>
-              ${g.formatted_time}
+              ${escapeHtml(g.formatted_time || '0m')}
             </span>
             <span class="stats-metric-tag">
               <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
-              ${g.play_count} play${g.play_count !== 1 ? 's' : ''}
+              ${playCount} play${playCount !== 1 ? 's' : ''}
             </span>
-            ${g.last_played ? `<span class="stats-metric-tag muted">Last: ${formatRelativeTimestamp(g.last_played)}</span>` : ''}
+            ${g.last_played ? `<span class="stats-metric-tag muted" data-rel-ts="${Number(g.last_played)}">Last: ${escapeHtml(formatRelativeTimestamp(g.last_played))}</span>` : ''}
           </div>
         </div>
         <div class="stats-game-sparkline-wrap">
@@ -519,7 +538,7 @@ function renderSparklineSvg(history, dates, idx) {
   if (total30dSec === 0) {
     return `
       <div class="stats-sparkline-box" title="No playtime recorded in past 30 days">
-        <svg class="stats-game-sparkline-svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" style="width:100%;max-width:${w}px;height:${h}px;display:block;">
+        <svg class="stats-game-sparkline-svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">
           <line x1="2" y1="${padBottom}" x2="${w - 2}" y2="${padBottom}" stroke="var(--border-color)" stroke-width="1.2" stroke-dasharray="3 3" opacity="0.25"/>
         </svg>
       </div>
@@ -527,7 +546,7 @@ function renderSparklineSvg(history, dates, idx) {
   }
 
   const points = history.map((sec, i) => {
-    const x = 3 + (i / (n - 1)) * (w - 6);
+    const x = n === 1 ? (w / 2) : (3 + (i / Math.max(1, n - 1)) * (w - 6));
     const y = padBottom - (sec / maxVal) * plotH;
     return {
       x,
@@ -538,7 +557,7 @@ function renderSparklineSvg(history, dates, idx) {
     };
   });
 
-  // Smooth cubic Bezier spline
+  // Smooth cubic Bezier spline clamped inside chart vertical bounds
   let curveD = `M ${points[0].x.toFixed(1)} ${points[0].y.toFixed(1)}`;
   for (let i = 0; i < points.length - 1; i++) {
     const p0 = i > 0 ? points[i - 1] : points[i];
@@ -547,16 +566,15 @@ function renderSparklineSvg(history, dates, idx) {
     const p3 = i !== points.length - 2 ? points[i + 2] : p2;
 
     const cp1x = p1.x + (p2.x - p0.x) / 6;
-    const cp1y = p1.y + (p2.y - p0.y) / 6;
+    const cp1y = Math.min(padBottom, Math.max(padTop, p1.y + (p2.y - p0.y) / 6));
     const cp2x = p2.x - (p3.x - p1.x) / 6;
-    const cp2y = p2.y - (p3.y - p1.y) / 6;
+    const cp2y = Math.min(padBottom, Math.max(padTop, p2.y - (p3.y - p1.y) / 6));
 
     curveD += ` C ${cp1x.toFixed(1)} ${cp1y.toFixed(1)}, ${cp2x.toFixed(1)} ${cp2y.toFixed(1)}, ${p2.x.toFixed(1)} ${p2.y.toFixed(1)}`;
   }
 
   const areaD = `${curveD} L ${points[points.length - 1].x.toFixed(1)} ${padBottom} L ${points[0].x.toFixed(1)} ${padBottom} Z`;
 
-  // Find peak point for glowing dot
   let peakPoint = points[0];
   for (const pt of points) {
     if (pt.sec > peakPoint.sec) peakPoint = pt;
@@ -564,16 +582,15 @@ function renderSparklineSvg(history, dates, idx) {
 
   const gradId = `sparkGrad_${idx || 0}`;
 
-  // Interactive dots on active days with native SVG title tooltips
   const dotsSvg = points.filter(p => p.sec > 0).map(p => `
     <circle class="sparkline-dot" cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="2.2" fill="var(--accent-color)">
-      <title>${escapeHtml(p.date)}: ${p.formatted}</title>
+      <title>${escapeHtml(p.date)}: ${escapeHtml(p.formatted)}</title>
     </circle>
   `).join('');
 
   return `
-    <div class="stats-sparkline-box" title="30-Day Activity: ${formatStatDuration(total30dSec)} in past 30 days">
-      <svg class="stats-game-sparkline-svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" style="width:100%;max-width:${w}px;height:${h}px;display:block;">
+    <div class="stats-sparkline-box" title="30-Day Activity: ${escapeHtml(formatStatDuration(total30dSec))} in past 30 days">
+      <svg class="stats-game-sparkline-svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">
         <defs>
           <linearGradient id="${gradId}" x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" stop-color="var(--accent-color)" stop-opacity="0.32" />
@@ -593,10 +610,10 @@ function renderSparklineSvg(history, dates, idx) {
         <!-- Activity dots with tooltips -->
         ${dotsSvg}
 
-        <!-- Glowing peak indicator dot -->
+        <!-- Peak indicator dot -->
         ${peakPoint.sec > 0 ? `
-          <circle cx="${peakPoint.x.toFixed(1)}" cy="${peakPoint.y.toFixed(1)}" r="2.8" fill="#ffffff" stroke="var(--accent-color)" stroke-width="1.4" style="filter: drop-shadow(0 0 3px var(--accent-color));">
-            <title>Peak: ${escapeHtml(peakPoint.date)} (${peakPoint.formatted})</title>
+          <circle cx="${peakPoint.x.toFixed(1)}" cy="${peakPoint.y.toFixed(1)}" r="2.8" fill="#ffffff" stroke="var(--accent-color)" stroke-width="1.5">
+            <title>Peak: ${escapeHtml(peakPoint.date)} (${escapeHtml(peakPoint.formatted)})</title>
           </circle>
         ` : ''}
       </svg>
@@ -641,19 +658,86 @@ function renderStatsPage(data, force = false) {
   if (activeBanner && activeText) {
     if (data.active_sessions && data.active_sessions.length > 0) {
       const act = data.active_sessions[0];
-      activeText.innerHTML = `Currently Playing: <strong>${escapeHtml(act.title)}</strong> (${escapeHtml(act.system.toUpperCase())}) &mdash; running for ${formatStatDuration(act.elapsed_seconds)}`;
+      const sysLabel = (act.system || '').toUpperCase();
+      const extraCount = data.active_sessions.length - 1;
+      const extraText = extraCount > 0 ? ` (+${extraCount} more running)` : '';
+      activeText.innerHTML = `Currently Playing: <strong>${escapeHtml(act.title || act.filename || '')}</strong>${sysLabel ? ` (${escapeHtml(sysLabel)})` : ''} &mdash; running for ${escapeHtml(formatStatDuration(act.elapsed_seconds))}${escapeHtml(extraText)}`;
       activeBanner.classList.remove('hidden');
     } else {
       activeBanner.classList.add('hidden');
     }
   }
 
+  // Refresh relative timestamps even when underlying totals haven't changed
+  document.querySelectorAll('[data-rel-ts]').forEach(el => {
+    const ts = Number(el.dataset.relTs || 0);
+    if (!ts) return;
+    const prefix = el.dataset.relPrefix || '';
+    el.textContent = `${prefix}${formatRelativeTimestamp(ts)}`;
+  });
+
   // Prevent full DOM destruction/re-creation if underlying data hasn't changed
-  const currentSignature = `${summary.total_play_time_seconds}:${summary.total_sessions}:${summary.last_played}:${(data.active_sessions || []).length}:${(data.top_games || []).length}:${(data.recent_sessions || []).length}`;
+  const activeIds = (data.active_sessions || []).map(a => a.session_id || a.game_key || a.filename).join(',');
+  const recentHead = (data.recent_sessions || []).slice(0, 3).map(r => `${r.game_key}:${r.started_at}`).join(',');
+  const currentSignature = `${data.rev || ''}|${activeIds}|${recentHead}|${(data.systems || []).map(s => `${s.system}:${s.name}`).join(',')}`;
   if (!force && currentSignature === lastRenderedSignature) {
     return;
   }
   lastRenderedSignature = currentSignature;
+
+  // Build category pill metadata and resolve deep-link category BEFORE rendering breakdown
+  const allPlayedGames = data.top_games || [];
+  const consoleCounts = {};
+  const consoleNames = {};
+  allPlayedGames.forEach(g => {
+    consoleCounts[g.system] = (consoleCounts[g.system] || 0) + 1;
+    if (g.system_name) consoleNames[g.system] = g.system_name;
+  });
+
+  const pillsData = [{
+    id: 'all',
+    name: 'All',
+    count: allPlayedGames.length,
+    icon: '/static/icons/retro/retro-gamepad.svg'
+  }];
+
+  const seenSystems = new Set();
+  (data.systems || []).forEach(s => {
+    pillsData.push({
+      id: s.system,
+      name: s.name,
+      count: consoleCounts[s.system] || 0,
+      icon: getConsoleIconSrc(s.system, s.name)
+    });
+    seenSystems.add(s.system);
+  });
+
+  Object.keys(consoleCounts).forEach(sysId => {
+    if (!seenSystems.has(sysId)) {
+      const sysName = consoleNames[sysId] || sysId.toUpperCase();
+      pillsData.push({
+        id: sysId,
+        name: sysName,
+        count: consoleCounts[sysId] || 0,
+        icon: getConsoleIconSrc(sysId, sysName)
+      });
+      seenSystems.add(sysId);
+    }
+  });
+
+  const initialUrlCat = !initialCategoryApplied
+    ? (new URLSearchParams(window.location.search).get('category') || window.location.hash.replace('#', ''))
+    : '';
+  initialCategoryApplied = true;
+  if (initialUrlCat && pillsData.some(p => p.id.toLowerCase() === initialUrlCat.toLowerCase())) {
+    const match = pillsData.find(p => p.id.toLowerCase() === initialUrlCat.toLowerCase());
+    currentStatsCategory = match.id;
+  } else {
+    const validCategory = pillsData.some(p => p.id === currentStatsCategory);
+    if (!validCategory) {
+      currentStatsCategory = 'all';
+    }
+  }
 
   // Console Breakdown with Console Icons
   const consoleContainer = document.getElementById('statsConsoleBreakdown');
@@ -668,21 +752,22 @@ function renderStatsPage(data, force = false) {
       consoleContainer.innerHTML = allConsoles.map(s => {
         const iconSrc = getConsoleIconSrc(s.system, s.name);
         const isActiveFilter = currentStatsCategory === s.system;
+        const pCnt = Number(s.play_count ?? 0);
         return `
           <div class="stats-console-item ${isActiveFilter ? 'active-filter' : ''}" data-category="${escapeHtml(s.system)}" role="button" tabindex="0">
             <div class="stats-console-item-left">
               <div class="stats-console-icon-wrap">
-                <img src="${encodeURI(iconSrc)}" alt="" class="stats-console-icon" loading="lazy">
+                <img src="${escapeHtml(iconSrc)}" alt="" class="stats-console-icon" loading="lazy">
               </div>
               <div class="stats-console-titles">
                 <span class="stats-console-name">${escapeHtml(s.name)}</span>
-                <span class="stats-console-meta">${s.formatted_time} &bull; ${s.play_count} play${s.play_count !== 1 ? 's' : ''}</span>
+                <span class="stats-console-meta">${escapeHtml(s.formatted_time || '0m')} &bull; ${pCnt} play${pCnt !== 1 ? 's' : ''}</span>
               </div>
             </div>
             <div class="stats-console-item-right">
-              <span class="stats-console-pct">${s.percent}%</span>
+              <span class="stats-console-pct">${escapeHtml(s.percent ?? 0)}%</span>
               <div class="stats-progress-track">
-                <div class="stats-progress-bar" style="width: ${s.percent > 0 ? Math.min(100, Math.max(3, s.percent)) : 0}%;"></div>
+                <div class="stats-progress-bar" style="width: ${s.percent > 0 ? Math.min(100, Math.max(3, Number(s.percent))) : 0}%;"></div>
               </div>
             </div>
           </div>
@@ -691,78 +776,27 @@ function renderStatsPage(data, force = false) {
     }
   }
 
-  // Category Pills with Authentic Console Icons
+  // Category Pills with Authentic Console Icons (click delegated)
   const pillsContainer = document.getElementById('statsCategoryPills');
   if (pillsContainer) {
-    const allPlayedGames = data.top_games || [];
-    const consoleCounts = {};
-    const consoleNames = {};
-    allPlayedGames.forEach(g => {
-      consoleCounts[g.system] = (consoleCounts[g.system] || 0) + 1;
-      if (g.system_name) consoleNames[g.system] = g.system_name;
-    });
-
-    const pillsData = [{
-      id: 'all',
-      name: 'All',
-      count: allPlayedGames.length,
-      icon: '/static/icons/retro-gamepad.svg'
-    }];
-
-    const seenSystems = new Set();
-    (data.systems || []).forEach(s => {
-      pillsData.push({
-        id: s.system,
-        name: s.name,
-        count: consoleCounts[s.system] || 0,
-        icon: getConsoleIconSrc(s.system, s.name)
-      });
-      seenSystems.add(s.system);
-    });
-
-    Object.keys(consoleCounts).forEach(sysId => {
-      if (!seenSystems.has(sysId)) {
-        const sysName = consoleNames[sysId] || sysId.toUpperCase();
-        pillsData.push({
-          id: sysId,
-          name: sysName,
-          count: consoleCounts[sysId] || 0,
-          icon: getConsoleIconSrc(sysId, sysName)
-        });
-        seenSystems.add(sysId);
-      }
-    });
-
-    const initialUrlCat = !initialCategoryApplied
-      ? (new URLSearchParams(window.location.search).get('category') || window.location.hash.replace('#', ''))
-      : '';
-    initialCategoryApplied = true;
-    if (initialUrlCat && pillsData.some(p => p.id.toLowerCase() === initialUrlCat.toLowerCase())) {
-      const match = pillsData.find(p => p.id.toLowerCase() === initialUrlCat.toLowerCase());
-      currentStatsCategory = match.id;
-    } else {
-      const validCategory = pillsData.some(p => p.id === currentStatsCategory);
-      if (!validCategory) {
-        currentStatsCategory = 'all';
-      }
-    }
-
     pillsContainer.innerHTML = pillsData.map(p => `
       <button type="button" class="stats-pill-btn ${p.id === currentStatsCategory ? 'active' : ''}" data-category="${escapeHtml(p.id)}">
-        <img src="${encodeURI(p.icon)}" class="pill-console-icon" alt="" loading="lazy">
+        <img src="${escapeHtml(p.icon)}" class="pill-console-icon" alt="" loading="lazy">
         <span class="stats-pill-label">${escapeHtml(p.name)}</span>
         <span class="stats-pill-count">(${p.count})</span>
       </button>
     `).join('');
-
-    pillsContainer.querySelectorAll('.stats-pill-btn').forEach(btn => {
-      btn.addEventListener('click', () => {
-        selectConsoleCategory(btn.dataset.category);
-      });
-    });
   }
 
   renderPlayedGamesList();
+
+  // Keep open modal data in sync with background refreshes
+  if (currentModalGame) {
+    const refreshed = allPlayedGames.find(g => g.game_key === currentModalGame.game_key);
+    if (refreshed) {
+      currentModalGame = refreshed;
+    }
+  }
 
   // Recent Sessions Grid
   const recentContainer = document.getElementById('statsRecentSessions');
@@ -776,20 +810,21 @@ function renderStatsPage(data, force = false) {
     } else {
       recentContainer.innerHTML = recent.map(r => {
         const iconSrc = getConsoleIconSrc(r.system, r.system_name);
+        const rCover = safeAssetUrl(r.cover);
         return `
           <div class="stats-recent-card" data-system="${escapeHtml(r.system)}" data-filename="${escapeHtml(r.filename)}" data-path="${escapeHtml(r.path || '')}" data-title="${escapeHtml(r.title)}" data-game-key="${escapeHtml(r.game_key || (r.system + '::' + r.filename))}" tabindex="0" role="button" aria-label="View play statistics for ${escapeHtml(r.title)}">
             <div class="stats-recent-cover">
-              ${r.cover ? `<img src="${escapeHtml(r.cover)}" alt="" loading="lazy">` : '<div class="stats-cover-placeholder small"></div>'}
+              ${rCover ? `<img src="${escapeHtml(rCover)}" alt="" loading="lazy">` : '<div class="stats-cover-placeholder small"></div>'}
             </div>
             <div class="stats-recent-info">
               <div class="stats-recent-title" title="${escapeHtml(r.title)}">${escapeHtml(r.title)}</div>
               <div class="stats-recent-meta">
                 <span class="stats-sys-badge mini" data-category="${escapeHtml(r.system)}" role="button" tabindex="0">
-                  <img src="${encodeURI(iconSrc)}" class="stats-badge-icon mini" alt="">
+                  <img src="${escapeHtml(iconSrc)}" class="stats-badge-icon mini" alt="">
                   ${escapeHtml(r.system_name || r.system)}
                 </span>
-                <span class="stats-recent-time">${formatRelativeTimestamp(r.started_at)}</span>
-                <span class="stats-recent-dur">&bull; ${r.formatted_duration}</span>
+                <span class="stats-recent-time" data-rel-ts="${Number(r.started_at || 0)}">${escapeHtml(formatRelativeTimestamp(r.started_at))}</span>
+                <span class="stats-recent-dur">&bull; ${escapeHtml(r.formatted_duration || '0m')}</span>
               </div>
             </div>
             <button type="button" class="stats-play-action-btn mini" title="Play ${escapeHtml(r.title)}" aria-label="Play ${escapeHtml(r.title)}">
@@ -813,16 +848,22 @@ function checkInitialModalDeepLink() {
     if (game) {
       showGameDetailModal(game.game_key);
       const tf = urlParams.get('timeframe');
-      if (tf && ['7d', '14d', '30d', 'all'].includes(tf)) {
+      if (tf && ['7d', '14d', '30d', '1y'].includes(tf)) {
         updateModalChartAndTimeframe(tf);
       }
     }
   }
 }
 
+let statsFetchInFlight = false;
 async function loadStatsData(force = false) {
+  if (statsFetchInFlight) return;
+  statsFetchInFlight = true;
   try {
-    const res = await fetch('/api/stats');
+    const res = await fetch('/api/stats?scope=stats');
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status}`);
+    }
     const data = await res.json();
     if (data.ok) {
       renderStatsPage(data, force);
@@ -830,6 +871,8 @@ async function loadStatsData(force = false) {
     }
   } catch (err) {
     console.error('Failed to load stats:', err);
+  } finally {
+    statsFetchInFlight = false;
   }
 }
 
@@ -866,12 +909,12 @@ async function launchGame(system, filename, path, card, title) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ system, filename, path, window_title: document.title })
     });
-    const data = await res.json();
-    if (data.ok) {
+    const data = await res.json().catch(() => ({ ok: false, error: `HTTP ${res.status}` }));
+    if (res.ok && data.ok) {
       showLaunchToast(`Launched ${title || filename}! Emulator running.`);
       loadStatsData();
     } else {
-      showLaunchToast(`Failed to launch: ${data.error || 'Unknown error'}`, true);
+      showLaunchToast(`Failed to launch: ${data.error || `HTTP ${res.status}`}`, true);
     }
   } catch (err) {
     showLaunchToast(`Launch error: ${err}`, true);
@@ -879,15 +922,15 @@ async function launchGame(system, filename, path, card, title) {
     setTimeout(() => {
       launchInFlight = false;
       if (card) card.classList.remove('launching');
-    }, 2000);
+    }, 3000);
   }
 }
 
 async function resetSingleGameStats(gameKey, title) {
-  if (!gameKey) return;
+  if (!gameKey) return false;
   const displayName = title || gameKey;
   if (!confirm(`Reset all play statistics for "${displayName}"?`)) {
-    return;
+    return false;
   }
   try {
     const res = await fetch('/api/stats/reset', {
@@ -895,16 +938,19 @@ async function resetSingleGameStats(gameKey, title) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ game_key: gameKey })
     });
-    const data = await res.json();
-    if (data.ok) {
+    const data = await res.json().catch(() => ({ ok: false, error: `HTTP ${res.status}` }));
+    if (res.ok && data.ok) {
       showLaunchToast(`Reset statistics for ${displayName}`);
       lastRenderedSignature = '';
       loadStatsData(true);
+      return true;
     } else {
-      showLaunchToast(`Failed to reset stats: ${data.error || 'Unknown error'}`, true);
+      showLaunchToast(`Failed to reset stats: ${data.error || `HTTP ${res.status}`}`, true);
+      return false;
     }
   } catch (err) {
     showLaunchToast(`Error resetting stats: ${err}`, true);
+    return false;
   }
 }
 
@@ -1007,20 +1053,16 @@ function getGameTimeframeData(g, timeframe) {
   };
 }
 
-let chartDomCache = null;
 function getChartDom() {
-  if (!chartDomCache) {
-    chartDomCache = {
-      container: document.getElementById('statsModalChartContainer'),
-      tooltip: document.getElementById('statsChartTooltip'),
-      dateEl: document.getElementById('statsTooltipDate'),
-      timeEl: document.getElementById('statsTooltipTime'),
-      guideline: document.getElementById('statsHoverGuideline'),
-      highlight: document.getElementById('statsHoverHighlight'),
-      wrap: document.getElementById('statsModalChartSvgWrap')
-    };
-  }
-  return chartDomCache;
+  return {
+    container: document.getElementById('statsModalChartContainer'),
+    tooltip: document.getElementById('statsChartTooltip'),
+    dateEl: document.getElementById('statsTooltipDate'),
+    timeEl: document.getElementById('statsTooltipTime'),
+    guideline: document.getElementById('statsHoverGuideline'),
+    highlight: document.getElementById('statsHoverHighlight'),
+    wrap: document.getElementById('statsModalChartSvgWrap')
+  };
 }
 
 function showChartPointTooltip(pt) {
@@ -1042,8 +1084,19 @@ function showChartPointTooltip(pt) {
     dom.dateEl.textContent = pt.fullDate || pt.date;
     dom.timeEl.textContent = pt.sec > 0 ? `${pt.formatted} playtime` : 'No playtime';
 
-    const leftPct = (pt.x / 600) * 100;
-    const topPct = (pt.y / 150) * 100;
+    const svg = dom.wrap ? dom.wrap.querySelector('svg') : null;
+    let leftPct = (pt.x / 600) * 100;
+    let topPct = (pt.y / 150) * 100;
+    if (svg) {
+      const sRect = svg.getBoundingClientRect();
+      const cRect = dom.container.getBoundingClientRect();
+      if (cRect.width > 0 && cRect.height > 0 && sRect.width > 0 && sRect.height > 0) {
+        const pxX = (sRect.left - cRect.left) + (pt.x / 600) * sRect.width;
+        const pxY = (sRect.top - cRect.top) + (pt.y / 150) * sRect.height;
+        leftPct = (pxX / cRect.width) * 100;
+        topPct = (pxY / cRect.height) * 100;
+      }
+    }
 
     dom.tooltip.style.left = `${leftPct}%`;
     dom.tooltip.style.top = `${topPct}%`;
@@ -1087,8 +1140,9 @@ function handleChartMouseMove(e) {
   const rect = svg.getBoundingClientRect();
   if (rect.width <= 0) return;
 
-  const clientX = e.touches ? e.touches[0].clientX : e.clientX;
-  const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+  if (e.touches && e.touches.length === 0) return;
+  const clientX = (e.touches && e.touches.length > 0) ? e.touches[0].clientX : e.clientX;
+  const clientY = (e.touches && e.touches.length > 0) ? e.touches[0].clientY : e.clientY;
 
   if (clientY < rect.top - 20 || clientY > rect.bottom + 20) {
     hideChartPointTooltip();
@@ -1149,7 +1203,7 @@ function renderDetailedModalSvgChart(tfData) {
   if (totalSec === 0) {
     currentModalChartPoints = [];
     return `
-      <svg class="stats-modal-detailed-svg" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none">
+      <svg class="stats-modal-detailed-svg" viewBox="0 0 ${w} ${h}">
         <line x1="10" y1="${padBottom}" x2="${w - 10}" y2="${padBottom}" stroke="var(--border-color)" stroke-width="1.2" stroke-dasharray="3 3" opacity="0.3"/>
         <text x="${w / 2}" y="${padTop + plotH / 2 + 4}" fill="var(--text-muted)" font-size="12" text-anchor="middle">No playtime recorded in selected timeframe</text>
       </svg>
@@ -1172,7 +1226,7 @@ function renderDetailedModalSvgChart(tfData) {
 
   currentModalChartPoints = points;
 
-  // Smooth spline curve
+  // Smooth spline curve clamped inside vertical plot bounds
   let curveD = `M ${points[0].x.toFixed(1)} ${points[0].y.toFixed(1)}`;
   if (points.length === 1) {
     curveD += ` L ${points[0].x.toFixed(1)} ${points[0].y.toFixed(1)}`;
@@ -1184,9 +1238,9 @@ function renderDetailedModalSvgChart(tfData) {
       const p3 = i !== points.length - 2 ? points[i + 2] : p2;
 
       const cp1x = p1.x + (p2.x - p0.x) / 6;
-      const cp1y = p1.y + (p2.y - p0.y) / 6;
+      const cp1y = Math.min(padBottom, Math.max(padTop, p1.y + (p2.y - p0.y) / 6));
       const cp2x = p2.x - (p3.x - p1.x) / 6;
-      const cp2y = p2.y - (p3.y - p1.y) / 6;
+      const cp2y = Math.min(padBottom, Math.max(padTop, p2.y - (p3.y - p1.y) / 6));
 
       curveD += ` C ${cp1x.toFixed(1)} ${cp1y.toFixed(1)}, ${cp2x.toFixed(1)} ${cp2y.toFixed(1)}, ${p2.x.toFixed(1)} ${p2.y.toFixed(1)}`;
     }
@@ -1194,15 +1248,13 @@ function renderDetailedModalSvgChart(tfData) {
 
   const areaD = `${curveD} L ${points[points.length - 1].x.toFixed(1)} ${padBottom} L ${points[0].x.toFixed(1)} ${padBottom} Z`;
 
-  // Find peak point
   let peakPoint = points[0];
   for (const pt of points) {
     if (pt.sec > peakPoint.sec) peakPoint = pt;
   }
 
-  const gradId = `modalSparkGrad_${Math.floor(Math.random() * 100000)}`;
+  const gradId = 'modalSparkGrad';
 
-  // Active day circles
   const dotsSvg = points.filter(p => p.sec > 0).map(p => `
     <circle class="sparkline-dot" cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="3" fill="var(--accent-color)" />
   `).join('');
@@ -1236,13 +1288,8 @@ function renderDetailedModalSvgChart(tfData) {
     `;
   }).join('');
 
-  // Generous hit areas for active dots (32px diameter)
-  const hitAreasSvg = points.filter(p => p.sec > 0).map(p => `
-    <circle class="stats-chart-hit-circle" data-point-idx="${p.i}" cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="16" fill="transparent" style="cursor: pointer;" />
-  `).join('');
-
   return `
-    <svg class="stats-modal-detailed-svg" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none">
+    <svg class="stats-modal-detailed-svg" viewBox="0 0 ${w} ${h}">
       <defs>
         <linearGradient id="${gradId}" x1="0" y1="0" x2="0" y2="1">
           <stop offset="0%" stop-color="var(--accent-color)" stop-opacity="0.38" />
@@ -1266,18 +1313,15 @@ function renderDetailedModalSvgChart(tfData) {
 
       <!-- Peak Glowing Dot -->
       ${peakPoint.sec > 0 ? `
-        <circle cx="${peakPoint.x.toFixed(1)}" cy="${peakPoint.y.toFixed(1)}" r="3.8" fill="#ffffff" stroke="var(--accent-color)" stroke-width="1.6" style="filter: drop-shadow(0 0 4px var(--accent-color)); pointer-events: none;" />
+        <circle cx="${peakPoint.x.toFixed(1)}" cy="${peakPoint.y.toFixed(1)}" r="3.8" fill="#ffffff" stroke="var(--accent-color)" stroke-width="1.6" style="pointer-events: none;" />
       ` : ''}
 
       <!-- Dynamic hover indicators -->
       <line id="statsHoverGuideline" class="stats-hover-guideline hidden" x1="0" y1="${padTop}" x2="0" y2="${padBottom}" stroke="var(--accent-color)" stroke-width="1.2" stroke-dasharray="3 3" opacity="0.6" pointer-events="none" />
-      <circle id="statsHoverHighlight" class="stats-hover-highlight hidden" cx="0" cy="0" r="5" fill="#ffffff" stroke="var(--accent-color)" stroke-width="2.5" pointer-events="none" style="filter: drop-shadow(0 0 6px var(--accent-color));" />
+      <circle id="statsHoverHighlight" class="stats-hover-highlight hidden" cx="0" cy="0" r="5" fill="#ffffff" stroke="var(--accent-color)" stroke-width="2.5" pointer-events="none" />
 
-      <!-- Generous dot hit areas -->
-      ${hitAreasSvg}
-
-      <!-- Full-chart mouse tracking overlay -->
-      <rect class="stats-chart-overlay" x="0" y="0" width="${w}" height="${h}" fill="transparent" style="cursor: crosshair;" />
+      <!-- Non-blocking chart cursor hint overlay -->
+      <rect class="stats-chart-overlay" x="0" y="0" width="${w}" height="${h}" fill="transparent" pointer-events="none" />
 
       <!-- Date Milestone Labels -->
       ${axisLabelsSvg}
@@ -1290,9 +1334,11 @@ function updateModalChartAndTimeframe(timeframe) {
   currentModalTimeframe = timeframe || '14d';
   hideChartPointTooltip();
 
-  // Update button active state
+  // Update button active and ARIA selected state
   document.querySelectorAll('#statsModalTimeframeSelector .stats-timeframe-btn').forEach(btn => {
-    btn.classList.toggle('active', btn.dataset.timeframe === currentModalTimeframe);
+    const isActive = btn.dataset.timeframe === currentModalTimeframe;
+    btn.classList.toggle('active', isActive);
+    btn.setAttribute('aria-selected', isActive ? 'true' : 'false');
   });
 
   const tfData = getGameTimeframeData(currentModalGame, currentModalTimeframe);
@@ -1371,11 +1417,14 @@ function updateModalChartAndTimeframe(timeframe) {
   }
 }
 
+let lastModalTrigger = null;
+
 function showGameDetailModal(gameKey) {
   if (!latestStatsData || !Array.isArray(latestStatsData.top_games)) return;
   const g = latestStatsData.top_games.find(item => item.game_key === gameKey || (item.system + '::' + item.filename) === gameKey);
   if (!g) return;
 
+  lastModalTrigger = document.activeElement;
   currentModalGame = g;
 
   const modal = document.getElementById('statsGameModal');
@@ -1383,9 +1432,19 @@ function showGameDetailModal(gameKey) {
 
   // Header & Identity
   const coverEl = document.getElementById('statsModalCover');
+  const coverWrap = document.getElementById('statsModalCoverWrap');
+  const safeCover = safeAssetUrl(g.cover);
   if (coverEl) {
-    coverEl.src = g.cover || '';
-    coverEl.style.display = g.cover ? 'block' : 'none';
+    if (safeCover) {
+      coverEl.src = safeCover;
+      coverEl.style.display = 'block';
+    } else {
+      coverEl.removeAttribute('src');
+      coverEl.style.display = 'none';
+    }
+  }
+  if (coverWrap) {
+    coverWrap.style.display = safeCover ? '' : 'none';
   }
 
   const sysIcon = document.getElementById('statsModalSysIcon');
@@ -1396,6 +1455,7 @@ function showGameDetailModal(gameKey) {
 
   const sysBadge = document.getElementById('statsModalSysBadge');
   if (sysBadge) {
+    sysBadge.dataset.category = g.system;
     sysBadge.onclick = (e) => {
       e.stopPropagation();
       closeGameDetailModal();
@@ -1423,7 +1483,8 @@ function showGameDetailModal(gameKey) {
   if (totalTimeEl) totalTimeEl.textContent = g.formatted_time || '0m';
 
   const playCountEl = document.getElementById('statsModalPlayCount');
-  if (playCountEl) playCountEl.textContent = `${g.play_count} play${g.play_count !== 1 ? 's' : ''}`;
+  const modalPlays = Number(g.play_count ?? 0);
+  if (playCountEl) playCountEl.textContent = `${modalPlays} play${modalPlays !== 1 ? 's' : ''}`;
 
   const longestEl = document.getElementById('statsModalLongestSession');
   if (longestEl) longestEl.textContent = g.formatted_longest_session || formatStatDuration(g.longest_session_seconds) || '--';
@@ -1455,14 +1516,16 @@ function showGameDetailModal(gameKey) {
 
   const resetBtn = document.getElementById('statsModalResetBtn');
   if (resetBtn) {
-    resetBtn.onclick = () => {
-      resetSingleGameStats(g.game_key, g.title);
-      closeGameDetailModal();
+    resetBtn.onclick = async () => {
+      const ok = await resetSingleGameStats(g.game_key, g.title);
+      if (ok) closeGameDetailModal();
     };
   }
 
   modal.classList.remove('hidden');
   document.body.classList.add('stats-modal-open');
+  const closeBtn = document.getElementById('closeStatsModalBtn');
+  if (closeBtn) closeBtn.focus();
 }
 
 function closeGameDetailModal() {
@@ -1472,6 +1535,10 @@ function closeGameDetailModal() {
   document.body.classList.remove('stats-modal-open');
   currentModalGame = null;
   currentModalChartPoints = null;
+  if (lastModalTrigger && typeof lastModalTrigger.focus === 'function' && document.contains(lastModalTrigger)) {
+    lastModalTrigger.focus();
+  }
+  lastModalTrigger = null;
 }
 
 function initStatsPage() {
@@ -1525,6 +1592,12 @@ function initStatsPage() {
       return;
     }
 
+    const pillBtn = e.target.closest('.stats-pill-btn');
+    if (pillBtn && pillBtn.dataset.category) {
+      selectConsoleCategory(pillBtn.dataset.category);
+      return;
+    }
+
     const consoleItem = e.target.closest('.stats-console-item');
     if (consoleItem && consoleItem.dataset.category) {
       selectConsoleCategory(consoleItem.dataset.category);
@@ -1562,8 +1635,24 @@ function initStatsPage() {
       return;
     }
     if (e.key === 'Enter' || e.key === ' ') {
-      const activeCard = document.activeElement ? document.activeElement.closest('.stats-game-card, .stats-recent-card') : null;
-      if (activeCard && !document.activeElement.closest('button, input, a')) {
+      const activeEl = document.activeElement;
+      if (!activeEl) return;
+      const sysBadge = activeEl.closest('.stats-sys-badge');
+      if (sysBadge && sysBadge.dataset.category) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (sysBadge.id === 'statsModalSysBadge') closeGameDetailModal();
+        selectConsoleCategory(sysBadge.dataset.category);
+        return;
+      }
+      const consoleItem = activeEl.closest('.stats-console-item');
+      if (consoleItem && consoleItem.dataset.category) {
+        e.preventDefault();
+        selectConsoleCategory(consoleItem.dataset.category);
+        return;
+      }
+      const activeCard = activeEl.closest('.stats-game-card, .stats-recent-card');
+      if (activeCard && !activeEl.closest('button, input, a')) {
         e.preventDefault();
         const gameKey = activeCard.dataset.gameKey;
         if (gameKey) showGameDetailModal(gameKey);
@@ -1571,13 +1660,18 @@ function initStatsPage() {
     }
   });
 
-  // Search filter
+  // Search filter (debounced to avoid rebuilding SVG sparklines on every keystroke)
   const searchInput = document.getElementById('statsSearchInput');
+  let statsSearchTimer = null;
   if (searchInput) {
     searchInput.addEventListener('input', (e) => {
-      statsSearchQuery = e.target.value.trim();
-      setCategoryLimit(currentStatsCategory, 10);
-      renderPlayedGamesList();
+      const val = e.target.value.trim();
+      clearTimeout(statsSearchTimer);
+      statsSearchTimer = setTimeout(() => {
+        statsSearchQuery = val;
+        setCategoryLimit(currentStatsCategory, 10);
+        renderPlayedGamesList();
+      }, 130);
     });
   }
 
@@ -1585,8 +1679,10 @@ function initStatsPage() {
   const btnStatsShowMore = document.getElementById('btnStatsShowMore');
   if (btnStatsShowMore) {
     btnStatsShowMore.addEventListener('click', () => {
+      const topContainer = document.getElementById('statsTopGamesList');
+      const totalFiltered = Number(topContainer?.dataset.totalFiltered || 0);
       const currentLimit = getCategoryLimit(currentStatsCategory);
-      if (btnStatsShowMore.textContent.trim().startsWith('Show Less')) {
+      if (currentLimit >= totalFiltered && totalFiltered > 10) {
         setCategoryLimit(currentStatsCategory, 10);
       } else {
         setCategoryLimit(currentStatsCategory, currentLimit + 50);
@@ -1608,30 +1704,33 @@ function initStatsPage() {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({})
         });
-        const data = await res.json();
-        if (data.ok) {
+        const data = await res.json().catch(() => ({ ok: false, error: `HTTP ${res.status}` }));
+        if (res.ok && data.ok) {
+          Object.keys(categoryLimits).forEach(k => delete categoryLimits[k]);
+          categoryLimits.all = 10;
           lastRenderedSignature = '';
+          showLaunchToast('All play statistics have been reset.');
           loadStatsData(true);
         } else {
-          alert('Failed to reset statistics: ' + (data.error || 'Unknown error'));
+          showLaunchToast('Failed to reset statistics: ' + (data.error || `HTTP ${res.status}`), true);
         }
       } catch (err) {
-        alert('Error resetting statistics: ' + err);
+        showLaunchToast('Error resetting statistics: ' + err, true);
       }
     });
   }
 
-
-  // Live polling for active sessions
-  activeSessionPoller = setInterval(async () => {
-    try {
-      const res = await fetch('/api/stats');
-      const data = await res.json();
-      if (data.ok) {
-        renderStatsPage(data);
-      }
-    } catch (e) {}
+  // Live polling for active sessions (paused while tab is hidden, cleared on pagehide)
+  activeSessionPoller = setInterval(() => {
+    if (document.hidden) return;
+    loadStatsData(false);
   }, 4000);
+  window.addEventListener('pagehide', () => {
+    if (activeSessionPoller) {
+      clearInterval(activeSessionPoller);
+      activeSessionPoller = null;
+    }
+  });
 }
 
 document.addEventListener('DOMContentLoaded', initStatsPage);

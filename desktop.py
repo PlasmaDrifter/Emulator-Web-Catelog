@@ -10,6 +10,7 @@ import time
 import socket
 import shutil
 import threading
+import urllib.request
 from pathlib import Path
 import webview
 from app import app, load_settings, BUNDLE_DIR
@@ -61,21 +62,38 @@ def setup_desktop_integration(title, icon_path):
         apps_dir = home / ".local" / "share" / "applications"
         apps_dir.mkdir(parents=True, exist_ok=True)
         desktop_file = apps_dir / "romcat.desktop"
-        exec_path = str(Path(sys.executable if getattr(sys, "frozen", False) else sys.argv[0]).resolve())
+        if getattr(sys, "frozen", False):
+            exec_cmd = f'"{Path(sys.executable).resolve()}"'
+        else:
+            exec_cmd = f'"{Path(sys.executable).resolve()}" "{Path(sys.argv[0]).resolve()}"'
         safe_title = str(title or "ROMcat").replace("\r", " ").replace("\n", " ").strip() or "ROMcat"
         desktop_content = f"""[Desktop Entry]
 Name={safe_title}
 Comment=Modern Retro ROM Library & Game Launcher
-Exec="{exec_path}"
+Exec={exec_cmd}
 Icon=romcat
 Terminal=false
 Type=Application
 Categories=Game;Emulator;
 StartupWMClass=romcat
 """
-        desktop_file.write_text(desktop_content)
+        desktop_file.write_text(desktop_content, encoding="utf-8")
     except Exception as e:
         print(f"Desktop entry registration note: {e}", file=sys.stderr)
+
+
+def wait_for_server(port, timeout=10.0):
+    """Poll /api/status until the embedded Flask server is ready to accept connections."""
+    deadline = time.monotonic() + timeout
+    url = f"http://127.0.0.1:{port}/api/status"
+    while time.monotonic() < deadline:
+        try:
+            with urllib.request.urlopen(url, timeout=0.5) as resp:
+                if resp.status == 200:
+                    return True
+        except Exception:
+            time.sleep(0.1)
+    return False
 
 
 def main():
@@ -83,7 +101,7 @@ def main():
     server_thread = threading.Thread(target=run_server, args=(port,), daemon=True)
     server_thread.start()
 
-    time.sleep(0.35)
+    wait_for_server(port)
 
     settings = load_settings()
     title = settings.get("title", "ROMcat")

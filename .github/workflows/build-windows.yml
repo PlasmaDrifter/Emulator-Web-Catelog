@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag to upload to (e.g. v0.8.4)'
+        description: 'Release tag to upload to (e.g. v0.8.5)'
         required: true
-        default: 'v0.8.4'
+        default: 'v0.8.5'
 
 permissions:
   contents: write
@@ -36,8 +36,10 @@ jobs:
 
       - name: Package Standalone Windows Bundle
         shell: pwsh
+        env:
+          TAG: ${{ github.event.inputs.tag }}
         run: |
-          $tag = "${{ github.event.inputs.tag }}"
+          $tag = $env:TAG
           New-Item -ItemType Directory -Force -Path bundle
           Copy-Item dist\ROMCat.exe -Destination bundle\
           Copy-Item icon.ico -Destination bundle\
@@ -69,6 +71,7 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.event.inputs.tag }}
         run: |
-          $tag = "${{ github.event.inputs.tag }}"
+          $tag = $env:TAG
           gh release upload $tag "ROMCat-$tag-windows-x64.zip" dist\ROMCat.exe --clobber

@@ -27,7 +27,8 @@ if command -v systemctl >/dev/null 2>&1; then
 fi
 
 # 2. Stop any standalone background instances
-pkill -f "${REPO_DIR}/app.py" 2>/dev/null || true
+APP_PATTERN_ESCAPED="$(printf '%s' "${REPO_DIR}/app.py" | sed 's/[][\\.^$*+?(){}|]/\\&/g')"
+pkill -f "python[0-9.]*[[:space:]]+${APP_PATTERN_ESCAPED}([[:space:]]|$)" 2>/dev/null || true
 
 # 3. Remove installed files
 rm -f "${SYSTEMD_USER_DIR}/romcat.service"
