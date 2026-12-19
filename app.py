@@ -2975,7 +2975,8 @@ def api_apply_cover():
     except requests.RequestException:
         return jsonify({"ok": False, "error": "Failed to download image from SteamGridDB."}), 502
     except ValueError as ve:
-        return jsonify({"ok": False, "error": str(ve)}), 400
+        logging.warning(f"Cover download rejected: {ve}")
+        return jsonify({"ok": False, "error": "Cover image rejected or exceeded maximum allowed size."}), 400
     except Exception:
         return jsonify({"ok": False, "error": "Failed to apply cover image."}), 500
 
@@ -3578,7 +3579,18 @@ def api_apply_update():
         result = apply_self_update(target_tag=latest_ver)
     except Exception as exc:
         logging.exception("Self-update failed")
-        return jsonify({"ok": False, "error": str(exc) if isinstance(exc, RuntimeError) else "Self-update failed. Check application logs for details."}), 500
+        error_msg = "Self-update failed. Check application logs for details."
+        if isinstance(exc, RuntimeError):
+            err_text = str(exc)
+            if "uncommitted changes" in err_text:
+                error_msg = "Local tracked files have uncommitted changes. Commit or stash them before updating."
+            elif "detached HEAD" in err_text:
+                error_msg = "Repository is in detached HEAD state; checkout a branch before updating."
+            elif "not found on GitHub" in err_text:
+                error_msg = "Release archive was not found on GitHub."
+            elif "exceeded maximum allowed size" in err_text:
+                error_msg = "Downloaded archive exceeded maximum allowed size."
+        return jsonify({"ok": False, "error": error_msg}), 500
 
     trigger_server_restart()
     return jsonify({
